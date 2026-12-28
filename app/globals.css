@@ -1,4 +1,4 @@
-﻿@import "tailwindcss";
+@import "tailwindcss";
 
 /* ============================================================
    ANTARA - THE EDIT · Memory Game
@@ -679,132 +679,6 @@ html, body {
 ::-webkit-scrollbar-track { background: var(--dark); }
 ::-webkit-scrollbar-thumb { background: rgba(201,169,110,0.25); border-radius: 2px; }
 
-/* ---- NAME ENTRY ---- */
-.name-entry-block {
-  margin: 24px 0 0;
-  padding: 28px 32px;
-  background: linear-gradient(135deg, var(--dark-3), var(--dark-4));
-  border: 1px solid rgba(201,169,110,0.25);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.name-entry-label {
-  font-size: 9px;
-  letter-spacing: 0.45em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-  margin-bottom: 4px;
-}
-
-.name-entry-input {
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid rgba(201,169,110,0.3);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: 14px;
-  letter-spacing: 0.08em;
-  padding: 10px 4px;
-  width: 100%;
-  outline: none;
-  transition: border-color 0.25s;
-}
-
-.name-entry-input::placeholder { color: var(--text-dim); }
-.name-entry-input:focus { border-bottom-color: var(--gold); }
-.name-entry-input:disabled { opacity: 0.5; cursor: wait; }
-
-.city-input-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.city-input-wrap .name-entry-input {
-  flex: 1;
-  padding-right: 80px;
-}
-
-.city-detected-badge {
-  position: absolute;
-  right: 4px;
-  font-size: 8px;
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
-  color: var(--gold);
-  opacity: 0.7;
-  pointer-events: none;
-}
-
-.name-entry-error {
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  color: #e06060;
-  margin-top: -4px;
-}
-
-/* ---- HIGHSCORE BOARD ---- */
-.highscore-board {
-  margin-top: 0;
-  margin-bottom: 28px;
-  border-top: 1px solid rgba(201,169,110,0.15);
-  border-bottom: 1px solid rgba(201,169,110,0.15);
-  padding: 20px 0;
-  width: 100%;
-}
-
-.highscore-title {
-  font-size: 9px;
-  letter-spacing: 0.5em;
-  text-transform: uppercase;
-  color: var(--gold);
-  margin-bottom: 16px;
-  opacity: 0.8;
-}
-
-.highscore-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11px;
-}
-
-.highscore-table th {
-  font-size: 8px;
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-  padding: 0 8px 10px;
-  text-align: left;
-  font-weight: 400;
-  border-bottom: 1px solid rgba(201,169,110,0.1);
-}
-
-.highscore-table td {
-  padding: 9px 8px;
-  color: var(--text-dim);
-  border-bottom: 1px solid rgba(255,255,255,0.04);
-}
-
-.highscore-table tr.hs-first td {
-  color: var(--gold);
-}
-
-.hs-rank {
-  font-family: var(--font);
-  font-size: 13px;
-  color: var(--gold);
-  width: 24px;
-  opacity: 0.7;
-}
-
-.hs-name { font-weight: 400; letter-spacing: 0.05em; }
-.hs-city { opacity: 0.6; font-size: 10px; letter-spacing: 0.08em; }
-.hs-flag { margin-right: 5px; font-size: 13px; vertical-align: middle; }
-.hs-time { font-family: var(--font); font-size: 13px; letter-spacing: 0.05em; }
-.hs-clicks { text-align: right; opacity: 0.7; }
-
 /* ---- IMAGE CARDS ---- */
 .card-front-img {
   padding: 0;
@@ -878,4 +752,185 @@ html, body {
 .retry-btn:hover {
   border-color: var(--gold);
   background: rgba(201,169,110,0.06);
+}
+
+/* ---- LEADERBOARD SECTION (INTRO) ---- */
+.leaderboard-section {
+  margin-bottom: 32px;
+  text-align: left;
+}
+
+.lb-title {
+  font-size: 9px;
+  letter-spacing: 0.45em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+.lb-row {
+  display: grid;
+  grid-template-columns: 24px 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(201,169,110,0.07);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.lb-rank {
+  color: var(--gold);
+  font-size: 9px;
+  opacity: 0.5;
+  font-family: var(--font);
+}
+
+.lb-name {
+  color: var(--text);
+  text-transform: uppercase;
+  font-size: 11px;
+}
+
+.lb-city {
+  color: var(--text-dim);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.lb-time {
+  color: var(--gold);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ---- ATTEMPTS & CITIES ---- */
+.attempts-count {
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  margin: -8px 0 16px;
+  text-align: center;
+}
+
+.attempts-count strong {
+  color: var(--gold);
+  font-weight: 400;
+}
+
+.cities-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  justify-content: center;
+  margin-bottom: 28px;
+}
+
+.city-item {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--text-dim);
+  text-transform: uppercase;
+}
+
+.city-item span {
+  color: var(--gold);
+  margin-left: 5px;
+  font-family: var(--font);
+  font-size: 11px;
+}
+
+/* ---- WIN SCORE FORM ---- */
+.score-form {
+  margin: 4px 0 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.score-form-title {
+  font-size: 9px;
+  letter-spacing: 0.4em;
+  color: var(--text-dim);
+  text-transform: uppercase;
+}
+
+.score-input {
+  background: transparent;
+  border: 1px solid rgba(201,169,110,0.3);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  letter-spacing: 0.15em;
+  padding: 10px 16px;
+  text-align: center;
+  text-transform: uppercase;
+  width: 220px;
+  outline: none;
+  transition: border-color 0.3s;
+}
+
+.score-input:focus {
+  border-color: var(--gold);
+}
+
+.score-input::placeholder {
+  color: var(--text-dim);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.score-city-label {
+  font-size: 9px;
+  letter-spacing: 0.3em;
+  color: var(--text-dim);
+  text-transform: uppercase;
+}
+
+.score-submit {
+  font-size: 9px;
+  letter-spacing: 0.35em;
+  text-transform: uppercase;
+  padding: 10px 32px;
+  background: transparent;
+  border: 1px solid rgba(201,169,110,0.4);
+  color: var(--gold);
+  cursor: pointer;
+  font-family: var(--font-sans);
+  transition: all 0.3s;
+}
+
+.score-submit:hover:not(:disabled) {
+  background: rgba(201,169,110,0.08);
+  border-color: var(--gold);
+}
+
+.score-submit:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.score-submitted {
+  font-size: 10px;
+  letter-spacing: 0.25em;
+  color: var(--gold);
+  text-transform: uppercase;
+  margin: 8px 0 20px;
+}
+
+/* ---- LINK TO THE DESCENT ---- */
+.descent-link {
+  display: block;
+  margin-top: 24px;
+  font-family: var(--font);
+  font-size: 20px;
+  color: var(--gold-light);
+  text-decoration: underline;
+  text-underline-offset: 5px;
 }
