@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import Image from 'next/image'
+import Link from 'next/link'
 
 const DIFFICULTY = {
   hard: { label: 'THE COLLECTOR', pairs: 0, time: 150, columns: 16, discount: 30, code: 'NBZANTARACJ30', shopUrl: 'https://antarainternational.com/discount/NBZANTARACJ30' },
@@ -353,6 +354,7 @@ export default function AntaraGame() {
         >
           {hasImages ? 'BEGIN' : 'ADD PHOTOS TO PLAY'}
         </button>
+        <Link className="descent-link" href="/descent">New: glide the city in The Descent</Link>
       </div>
     </div>
   )
