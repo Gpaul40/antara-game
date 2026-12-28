@@ -1,4 +1,4 @@
-﻿'use client'
+'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import Image from 'next/image'
@@ -18,67 +18,32 @@ interface Card {
   isMatched: boolean
 }
 
-type GameState = 'intro' | 'loading' | 'peek' | 'playing' | 'level_complete' | 'won' | 'lost' | 'enter_name'
-
-interface HighscoreEntry {
-  name: string
-  city: string
-  country?: string  // ISO 2-letter country code e.g. "US"
-  time: number   // elapsed seconds
-  clicks: number // total moves
-  date: string   // ISO date string
+interface LeaderboardData {
+  scores: Array<{ name: string; city: string; time: number; moves: number }>
+  attempts: number
+  cities: Record<string, number>
 }
 
-const HIGHSCORES_KEY = 'antara-highscores'
-const HIGHSCORES_VERSION_KEY = 'antara-highscores-v'
-const HIGHSCORES_VERSION = '4' // bump this whenever the seed data changes
-const MAX_SCORES = 5
-
-// Basic NSFW word blocklist — covers the most common offensive terms used as names
-const NSFW_WORDS = [
-  'fuck','shit','ass','bitch','cunt','dick','cock','pussy','nigger','nigga','fag','faggot',
-  'whore','slut','bastard','prick','twat','wank','wanker','motherfucker','retard','spastic',
-  'kike','chink','spic','wetback','gook','tranny','rape','nazi',
-]
-
-function isNSFW(value: string): boolean {
-  const lower = value.toLowerCase().replace(/[^a-z]/g, '')
-  return NSFW_WORDS.some(w => lower.includes(w))
+function toRoman(n: number): string {
+  if (n <= 0) return ''
+  const vals = [1000,900,500,400,100,90,50,40,10,9,5,4,1]
+  const syms = ['M','CM','D','CD','C','XC','L','XL','X','IX','V','IV','I']
+  let result = ''
+  for (let i = 0; i < vals.length; i++) {
+    while (n >= vals[i]) { result += syms[i]; n -= vals[i] }
+  }
+  return result
 }
 
-const SEED_SCORES: HighscoreEntry[] = [
-  { name: 'Arnold', city: 'California', country: 'US', time: 340, clicks: 258, date: '2026-06-01T00:00:00.000Z' },
-]
-
-function getHighscores(): HighscoreEntry[] {
-  try {
-    const storedVersion = localStorage.getItem(HIGHSCORES_VERSION_KEY)
-    const raw = localStorage.getItem(HIGHSCORES_KEY)
-    // Re-seed if first visit OR seed version changed (preserves real player scores)
-    if (!raw || storedVersion !== HIGHSCORES_VERSION) {
-      const existing: HighscoreEntry[] = raw ? JSON.parse(raw) : []
-      // Keep real player scores (those without the seed date), merge with fresh seed
-      const realScores = existing.filter(e => e.date !== '2026-06-01T00:00:00.000Z')
-      const merged = [...SEED_SCORES, ...realScores]
-        .sort((a, b) => a.time !== b.time ? a.time - b.time : a.clicks - b.clicks)
-        .slice(0, MAX_SCORES)
-      localStorage.setItem(HIGHSCORES_KEY, JSON.stringify(merged))
-      localStorage.setItem(HIGHSCORES_VERSION_KEY, HIGHSCORES_VERSION)
-      return merged
-    }
-    return JSON.parse(raw)
-  } catch { return SEED_SCORES }
+function formatCount(n: number): string {
+  if (n >= 1000) {
+    const k = n / 1000
+    return (k % 1 === 0 ? k.toFixed(0) : k.toFixed(1)) + 'k'
+  }
+  return String(n)
 }
 
-function saveHighscore(entry: HighscoreEntry): HighscoreEntry[] {
-  const scores = getHighscores()
-  scores.push(entry)
-  // Sort by fastest time (lowest elapsed), then fewest clicks on tie
-  scores.sort((a, b) => a.time !== b.time ? a.time - b.time : a.clicks - b.clicks)
-  const top = scores.slice(0, MAX_SCORES)
-  try { localStorage.setItem(HIGHSCORES_KEY, JSON.stringify(top)) } catch { /* ignore */ }
-  return top
-}
+type GameState = 'intro' | 'loading' | 'peek' | 'playing' | 'level_complete' | 'won' | 'lost'
 
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr]
@@ -116,44 +81,12 @@ export default function AntaraGame() {
   const [activeCols, setActiveCols] = useState(16)
   const [level, setLevel] = useState(1)
   const [levelImages, setLevelImages] = useState<string[]>([])
+  const [leaderboard, setLeaderboard] = useState<LeaderboardData | null>(null)
+  const [playerCity, setPlayerCity] = useState<string>('')
+  const [winName, setWinName] = useState<string>('')
+  const [scoreSubmitted, setScoreSubmitted] = useState(false)
   const cardsRef = useRef(cards)
   cardsRef.current = cards
-
-  // Highscores state
-  const [highscores, setHighscores] = useState<HighscoreEntry[]>([])
-  const [nameInput, setNameInput] = useState('')
-  const [cityInput, setCityInput] = useState('')
-  const [countryCode, setCountryCode] = useState('')
-  const [nameError, setNameError] = useState('')
-  const [wonElapsed, setWonElapsed] = useState(0)
-  const [wonMoves, setWonMoves] = useState(0)
-  const [cityDetecting, setCityDetecting] = useState(false)
-  const [cityAutoDetected, setCityAutoDetected] = useState(false)
-
-  useEffect(() => {
-    setHighscores(getHighscores())
-  }, [])
-
-  // Auto-detect city when name entry screen appears
-  useEffect(() => {
-    if (gameState !== 'enter_name') return
-    setCityDetecting(true)
-    setCityAutoDetected(false)
-    setCountryCode('')
-    fetch('https://ipapi.co/json/')
-      .then(r => r.json())
-      .then(data => {
-        const city = data.city || ''
-        const cc = (data.country_code || '').toUpperCase()
-        if (city) {
-          setCityInput(city)
-          setCityAutoDetected(true)
-        }
-        if (cc) setCountryCode(cc)
-      })
-      .catch(() => { /* silently fail — user can type manually */ })
-      .finally(() => setCityDetecting(false))
-  }, [gameState])
 
   useEffect(() => {
     try {
@@ -161,6 +94,24 @@ export default function AntaraGame() {
       setBestTime(stored ? Number(stored) : null)
     } catch { setBestTime(null) }
   }, [difficulty])
+
+  // Fetch leaderboard whenever intro is shown
+  useEffect(() => {
+    if (gameState === 'intro') {
+      fetch('/api/leaderboard')
+        .then(r => r.json())
+        .then(setLeaderboard)
+        .catch(() => {})
+    }
+  }, [gameState])
+
+  // Auto-detect player city via IP
+  useEffect(() => {
+    fetch('https://ipapi.co/json/')
+      .then(r => r.json())
+      .then(d => setPlayerCity(d.city || ''))
+      .catch(() => {})
+  }, [])
 
   const loadImages = useCallback(async () => {
     setGameState('loading')
@@ -199,8 +150,17 @@ export default function AntaraGame() {
     setIsChecking(false)
     setStreak(0)
     setPeekCountdown(3)
+    setScoreSubmitted(false)
+    setWinName('')
     setGameState('peek')
-  }, [images])
+
+    // Record attempt
+    fetch('/api/leaderboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'attempt', city: playerCity || 'Unknown' }),
+    }).catch(() => {})
+  }, [images, playerCity])
 
   const startLevel2 = useCallback(() => {
     const shuffled = levelImages
@@ -244,24 +204,18 @@ export default function AntaraGame() {
       if (level === 1) {
         setGameState('level_complete')
       } else {
-        const elapsed = cfg.time - timeLeft
-        setWonElapsed(elapsed)
-        setWonMoves(moves)
+        setGameState('won')
         try {
+          const elapsed = cfg.time - timeLeft
           const stored = localStorage.getItem(`antara-best-${difficulty}`)
           if (!stored || elapsed < Number(stored)) {
             localStorage.setItem(`antara-best-${difficulty}`, String(elapsed))
             setBestTime(elapsed)
           }
         } catch { /* ignore */ }
-        // Reset name form and go to enter_name screen
-        setNameInput('')
-        setCityInput('')
-        setNameError('')
-        setGameState('enter_name')
       }
     }
-  }, [matchedPairs, gameState, difficulty, timeLeft, activePairs, level, moves])
+  }, [matchedPairs, gameState, difficulty, timeLeft, activePairs, level])
 
   const handleCardClick = useCallback((cardId: number) => {
     if (isChecking || gameState !== 'playing') return
@@ -303,6 +257,24 @@ export default function AntaraGame() {
     })
   }, [isChecking, gameState])
 
+  const submitScore = useCallback(() => {
+    if (!winName.trim()) return
+    const elapsed = DIFFICULTY[difficulty].time - timeLeft
+    fetch('/api/leaderboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'score',
+        name: winName.trim(),
+        city: playerCity || 'Unknown',
+        time: elapsed,
+        moves,
+      }),
+    })
+      .then(() => setScoreSubmitted(true))
+      .catch(() => setScoreSubmitted(true))
+  }, [winName, playerCity, difficulty, timeLeft, moves])
+
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   const cfg = DIFFICULTY[difficulty]
   const hasImages = images.length >= 8
@@ -323,6 +295,22 @@ export default function AntaraGame() {
     <div className="intro-screen">
       <div className="intro-content">
         <div className="brand-logo">ANTARA INTERNATIONAL</div>
+
+        {/* HIGHSCORES */}
+        {leaderboard && leaderboard.scores.length > 0 && (
+          <div className="leaderboard-section">
+            <p className="lb-title">Highscores</p>
+            {leaderboard.scores.map((s, i) => (
+              <div key={i} className="lb-row">
+                <span className="lb-rank">{toRoman(i + 1)}</span>
+                <span className="lb-name">{s.name}</span>
+                <span className="lb-city">{s.city}</span>
+                <span className="lb-time">{fmt(s.time)} · {s.moves} moves</span>
+              </div>
+            ))}
+          </div>
+        )}
+
         <h1 className="game-title">THE EDIT</h1>
         <p className="game-subtitle">A memory challenge for those who move with intention.</p>
         {imageError && (
@@ -335,7 +323,28 @@ export default function AntaraGame() {
           <p>Match all pairs to complete the challenge.</p>
           <p>Beat it in time &mdash; win 30% off your next order.</p>
         </div>
-        {highscores.length > 0 && <HighscoreBoard scores={highscores} fmt={fmt} />}
+
+        {/* Attempts count */}
+        {leaderboard && leaderboard.attempts > 0 && (
+          <p className="attempts-count">
+            <strong>{leaderboard.attempts.toLocaleString()}</strong> attempts made worldwide
+          </p>
+        )}
+
+        {/* Attempts by city */}
+        {leaderboard && Object.keys(leaderboard.cities).length > 0 && (
+          <div className="cities-grid">
+            {Object.entries(leaderboard.cities)
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 12)
+              .map(([city, count]) => (
+                <span key={city} className="city-item">
+                  {city}<span>{formatCount(count)}</span>
+                </span>
+              ))}
+          </div>
+        )}
+
         <div className="single-level-display">
           <div className="diff-btn active single-level">
             <span className="diff-name">THE COLLECTOR</span>
@@ -409,77 +418,8 @@ export default function AntaraGame() {
   )
 
 
-  // ── ENTER NAME (after winning) ─────────────────────────────
-  if (gameState === 'enter_name') {
-    const handleSubmitName = () => {
-      const name = nameInput.trim()
-      const city = cityInput.trim()
-      if (!name || !city) { setNameError('Please enter both your name and city.'); return }
-      if (name.length > 30) { setNameError('Name must be 30 characters or fewer.'); return }
-      if (city.length > 40) { setNameError('City must be 40 characters or fewer.'); return }
-      if (isNSFW(name) || isNSFW(city)) { setNameError('Please keep it clean — no inappropriate words.'); return }
-      const updated = saveHighscore({ name, city, country: countryCode || undefined, time: wonElapsed, clicks: wonMoves, date: new Date().toISOString() })
-      setHighscores(updated)
-      setGameState('won')
-    }
-    return (
-      <div className="result-screen won-screen">
-        <div className="particles">
-          {Array.from({ length: 20 }).map((_, i) => (
-            <div key={i} className="particle" style={{ '--i': i } as React.CSSProperties} />
-          ))}
-        </div>
-        <div className="result-content">
-          <div className="brand-logo">ANTARA INTERNATIONAL</div>
-          <div className="result-icon won-icon">&#10022;</div>
-          <h1 className="result-title">YOU PREVAILED.</h1>
-          <p className="result-subtitle">Quiet confidence. Well played.</p>
-          <div className="win-stats">
-            <div className="win-stat"><span>{fmt(wonElapsed)}</span><label>Time</label></div>
-            <div className="win-stat-divider" />
-            <div className="win-stat"><span>{wonMoves}</span><label>Clicks</label></div>
-          </div>
-          <div className="name-entry-block">
-            <p className="name-entry-label">Claim your spot on the leaderboard</p>
-            <input
-              className="name-entry-input"
-              type="text"
-              placeholder="First name"
-              value={nameInput}
-              maxLength={30}
-              onChange={e => { setNameInput(e.target.value); setNameError('') }}
-              onKeyDown={e => e.key === 'Enter' && handleSubmitName()}
-              autoFocus
-            />
-            <div className="city-input-wrap">
-              <input
-                className="name-entry-input"
-                type="text"
-                placeholder={cityDetecting ? 'Detecting your city…' : 'City'}
-                value={cityInput}
-                maxLength={40}
-                onChange={e => { setCityInput(e.target.value); setNameError(''); setCityAutoDetected(false) }}
-                onKeyDown={e => e.key === 'Enter' && handleSubmitName()}
-                disabled={cityDetecting}
-              />
-              {cityAutoDetected && !cityDetecting && (
-                <span className="city-detected-badge">detected</span>
-              )}
-            </div>
-            {nameError && <p className="name-entry-error">{nameError}</p>}
-            <button className="start-btn" style={{ marginTop: '1rem', width: '100%' }} onClick={handleSubmitName}>
-              SUBMIT
-            </button>
-            <button className="play-again-btn" style={{ marginTop: '0.5rem', width: '100%' }} onClick={() => setGameState('won')}>
-              Skip
-            </button>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
   if (gameState === 'won') {
+    const elapsed = cfg.time - timeLeft
     return (
       <div className="result-screen won-screen">
         <div className="particles">
@@ -493,20 +433,48 @@ export default function AntaraGame() {
           <h1 className="result-title">YOU PREVAILED.</h1>
           <p className="result-subtitle">Quiet confidence. Well played.</p>
           <div className="win-stats">
-            <div className="win-stat"><span>{fmt(wonElapsed)}</span><label>Time</label></div>
+            <div className="win-stat"><span>{fmt(elapsed)}</span><label>Time</label></div>
             <div className="win-stat-divider" />
-            <div className="win-stat"><span>{wonMoves}</span><label>Clicks</label></div>
+            <div className="win-stat"><span>{moves}</span><label>Moves</label></div>
           </div>
+
+          {/* Score submission */}
+          {!scoreSubmitted ? (
+            <div className="score-form">
+              <p className="score-form-title">Add to Highscores</p>
+              <input
+                className="score-input"
+                placeholder="Your name"
+                value={winName}
+                onChange={e => setWinName(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && submitScore()}
+                maxLength={24}
+                autoComplete="off"
+              />
+              {playerCity && (
+                <p className="score-city-label">{playerCity}</p>
+              )}
+              <button
+                className="score-submit"
+                onClick={submitScore}
+                disabled={!winName.trim()}
+              >
+                Submit
+              </button>
+            </div>
+          ) : (
+            <p className="score-submitted">✓ You&apos;re on the board</p>
+          )}
+
           <div className="discount-block">
             <p className="discount-label">Your Reward</p>
             <p className="discount-value">{cfg.discount}% OFF — Unlocked</p>
             <p className="discount-note">Discount applied automatically at checkout &middot; Single use &middot; Valid 48 hours</p>
           </div>
-          <a className="shop-btn shop-btn-reward" href={cfg.shopUrl} target="_blank" rel="noopener noreferrer">
+          <a className="shop-btn shop-btn-reward" href={cfg.shopUrl}>
             CLAIM {cfg.discount}% OFF — SHOP NOW
           </a>
-          {highscores.length > 0 && <HighscoreBoard scores={highscores} fmt={fmt} />}
-          <button className="play-again-btn" style={{ marginTop: '1rem' }} onClick={() => setGameState('intro')}>PLAY AGAIN</button>
+          <button className="play-again-btn" onClick={() => setGameState('intro')}>PLAY AGAIN</button>
         </div>
       </div>
     )
@@ -574,43 +542,6 @@ export default function AntaraGame() {
           </div>
         ))}
       </div>
-    </div>
-  )
-}
-
-// ── HIGHSCORE BOARD ────────────────────────────────────────
-function countryFlag(cc?: string): string {
-  if (!cc || cc.length !== 2) return ''
-  // Convert ISO country code to regional indicator emoji (flag)
-  return [...cc.toUpperCase()].map(c => String.fromCodePoint(0x1F1E6 - 65 + c.charCodeAt(0))).join('')
-}
-
-function HighscoreBoard({ scores, fmt }: { scores: HighscoreEntry[], fmt: (s: number) => string }) {
-  return (
-    <div className="highscore-board">
-      <p className="highscore-title">TOP {scores.length}</p>
-      <table className="highscore-table">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Name</th>
-            <th>City</th>
-            <th>Time</th>
-            <th>Clicks</th>
-          </tr>
-        </thead>
-        <tbody>
-          {scores.map((s, i) => (
-            <tr key={i} className={i === 0 ? 'hs-first' : ''}>
-              <td className="hs-rank">{i === 0 ? '✦' : i + 1}</td>
-              <td className="hs-name">{s.name}</td>
-              <td className="hs-city">{s.city}</td>
-              <td className="hs-time">{fmt(s.time)}</td>
-              <td className="hs-clicks">{s.clicks}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   )
 }

@@ -3,7 +3,7 @@ import "./globals.css"
 
 export const metadata: Metadata = {
   title: "The Edit - Antara International",
-  description: "A memory challenge. Beat it. Win 50% off.",
+  description: "A memory challenge. Beat it. Win 30% off.",
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
