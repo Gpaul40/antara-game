@@ -363,7 +363,7 @@ export default function AntaraGame() {
         >
           {hasImages ? 'BEGIN' : 'ADD PHOTOS TO PLAY'}
         </button>
-        <Link className="descent-link" href="/descent">New: glide the city in The Descent</Link>
+        <Link className="descent-link" href="/descent">New: carry stolen fire through The Descent</Link>
       </div>
     </div>
   )

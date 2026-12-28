@@ -144,8 +144,8 @@ function meander(g: CanvasRenderingContext2D, x0: number, y0: number, len: numbe
   g.restore()
 }
 
-/** Ivory cloak with a gold key border and the wordmark. */
-export function cloakTextures() {
+/** Cloak with a gold key border and the wordmark. */
+export function cloakTextures(cloth = '#e9e0cf', gold = '#c4933f', word = '#6e4a14') {
   const n = 1024
   const paint = (bg: string, gold: string, word: string, weave: boolean) => {
     const [c, g] = canvas(n, n)
@@ -162,7 +162,7 @@ export function cloakTextures() {
     return c
   }
   return {
-    map: canvasTex(paint('#e9e0cf', '#c4933f', '#6e4a14', true)),
+    map: canvasTex(paint(cloth, gold, word, true)),
     // g = roughness, b = metalness
     orm: canvasTex(paint('rgb(0,176,0)', 'rgb(0,84,235)', 'rgb(0,120,60)', false), false),
   }
@@ -187,5 +187,25 @@ export function signTexture(): THREE.Texture {
   g.fillStyle = '#fff'
   ;[...'ANTARA'].forEach((ch, i) => g.fillText(ch, 96, 110 + i * 161))
   g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(8, 8, 176, 1008)
+  return canvasTex(c)
+}
+/** White marks of the five gods in a row, in the order of GODS. */
+export function markTexture(): THREE.Texture {
+  const [c, g] = canvas(1280, 256)
+  g.fillStyle = '#000'; g.fillRect(0, 0, 1280, 256)
+  g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 11; g.lineCap = g.lineJoin = 'round'
+  const line = (o: number, ...p: number[]) => { g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(o + p[i], p[i + 1]); g.stroke() }
+  // Zeus: thunderbolt
+  g.beginPath(); for (const [x, y] of [[150, 28], [84, 140], [122, 140], [100, 228], [178, 106], [136, 106], [166, 28]]) g.lineTo(x, y); g.fill()
+  // Poseidon: trident
+  line(256, 128, 226, 128, 34); line(256, 76, 50, 76, 96, 92, 120, 164, 120, 180, 96, 180, 50); for (const x of [76, 128, 180]) line(256, x - 13, 60, x, 38, x + 13, 60)
+  // Hades: bident under a crown of flame
+  line(512, 128, 226, 128, 138); g.beginPath(); g.arc(640, 86, 50, 0.1, Math.PI - 0.1); g.stroke(); line(512, 78, 90, 84, 34); line(512, 178, 90, 172, 34); line(512, 100, 178, 156, 178)
+  // Hermes: winged staff
+  line(768, 128, 226, 128, 40); for (const s of [-1, 1]) for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(896 + s * 8, 72 + i * 18); g.quadraticCurveTo(896 + s * 60, 84 + i * 14, 896 + s * (102 - i * 20), 44 + i * 26); g.stroke() }
+  for (const s of [-1, 1]) { g.beginPath(); g.moveTo(896, 212); g.bezierCurveTo(896 + s * 62, 190, 896 + s * 50, 150, 896, 142); g.stroke() }
+  // Kronos: sickle
+  g.beginPath(); g.moveTo(1108, 226); g.lineTo(1124, 158); g.stroke()
+  g.beginPath(); g.moveTo(1112, 162); g.bezierCurveTo(1050, 60, 1170, 0, 1230, 96); g.bezierCurveTo(1170, 46, 1106, 84, 1138, 156); g.fill()
   return canvasTex(c)
 }

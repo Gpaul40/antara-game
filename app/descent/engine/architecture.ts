@@ -332,3 +332,38 @@ export function laurelRing(): THREE.BufferGeometry {
   }
   return m.build()
 }
+/** Hecate's crossroads: a wall across the avenue with three doors. */
+export function crossroads(): Proto {
+  const k = new Kit(), s = k.s, H = 9.2, d = 1.3
+  for (const [a, b] of [[-13, -7.7], [-3.1, -2.3], [2.3, 3.1], [7.7, 13]]) {
+    s.box(-d, 0, a, d, H, b)
+    for (const x of [-d - 0.35, d + 0.35]) k.column(x, b > 4 ? a + 0.5 : a < -4 ? b - 0.5 : (a + b) / 2, 0, H, 0.42)
+  }
+  s.box(-d, H, -13, d, H + 1.6, 13, 0.95, true)
+  k.cornice(d + 0.5, H + 1.2, -13, 13, -d - 0.5, 1.1)
+  for (const c of [-5.4, 0, 5.4]) for (const x of [-d - 0.06, d + 0.06]) {
+    k.g.box(x - 0.08, 0, c - 2.42, x + 0.08, H, c - 2.24); k.g.box(x - 0.08, 0, c + 2.24, x + 0.08, H, c + 2.42); k.g.box(x - 0.08, H - 0.2, c - 2.42, x + 0.08, H, c + 2.42, 1, true)
+    k.g.lathe(x, c, [[0, H + 0.2], [0.5, H + 0.5], [0.5, H + 0.7], [0, H + 1]], 12)
+  }
+  return k.done(H + 2.6, 26, 3)
+}
+/** A free column, base at the origin, ready to topple. */
+export function pillar(): Proto {
+  const k = new Kit()
+  k.column(0, 0, 0, 22, 1)
+  return k.done(22, 2, 2)
+}
+/** A breaking wave of unit height that spans the avenue and curls towards +Z. */
+export function wave(): THREE.BufferGeometry {
+  const prof = [[-7, 0], [-4.6, 0.16], [-2.8, 0.42], [-1.5, 0.72], [-0.5, 0.94], [0.5, 1], [1.35, 0.93], [1.75, 0.8], [1.5, 0.74], [0.9, 0.78], [0.3, 0.66], [0.1, 0.45], [0.35, 0.22], [1.1, 0.05], [2.4, 0]]
+  const n = 44, pos: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = []
+  prof.forEach(([z, y], j) => { for (let i = 0; i <= n; i++) {
+    const x = (i / n - 0.5) * 27, w = Math.sin(i * 0.9 + j * 0.4) * 0.16 + Math.sin(i * 0.37) * 0.3, foam = j >= 4 && j <= 9 ? 0.55 + 0.45 * Math.abs(Math.sin(i * 2.3 + j * 1.7)) : 0.1 + 0.08 * Math.abs(Math.sin(i * 1.3 + j))
+    pos.push(x, y * (1 + Math.sin(i * 0.61) * 0.05), z + w); col.push(foam * 0.8, foam * 0.97, foam); uv.push(i / 4, j / 4)
+  } })
+  for (let j = 0; j < prof.length - 1; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + n + 1; idx.push(a, b, a + 1, a + 1, b, b + 1) }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  g.setIndex(idx); g.computeVertexNormals()
+  return g
+}

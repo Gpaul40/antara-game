@@ -1,8 +1,10 @@
 import * as THREE from 'three'
-import { bannerTexture, cloakTextures, hash, roadTextures, signTexture, stoneTextures } from './textures'
+import { bannerTexture, cloakTextures, hash, markTexture, roadTextures, signTexture, stoneTextures } from './textures'
 import * as A from './architecture'
 import { bodyGeometry, Cloak, Figure, statueGeometry } from './figure'
-import { beamMaterial, flameMaterial, lampLit, Post, rainMaterial, skyMaterial, U, windowMaterial } from './shaders'
+import { along, DEPTH, DOORS, gap, GODS, PITCH, plan, REALMS, soulAt, tip, type God, type Hazard, type Kind, type Laurel, type Point, type RealmId } from './realms'
+import { beamMaterial, boltMaterial, flameMaterial, lampLit, portalMaterial, Post, rainMaterial, skyMaterial, soulMaterial, U, windowMaterial } from './shaders'
+import { Sound } from './sound'
 
 export const STAGES = [
   ['Blockout', 'Grey boxes, before any craft'],
@@ -16,12 +18,33 @@ export const STAGES = [
   ['Planar Reflections', 'The avenue mirrors the city'],
 ] as const
 
-export type Phase = 'ledge' | 'flight' | 'landing' | 'walk' | 'done' | 'lost'
-export interface Hud { phase: Phase; rings: number; total: number; lives: number; progress: number }
-interface Box { z0: number; z1: number; x0: number; x1: number; y0: number; y1: number }
+export type Phase = 'ledge' | 'flight' | 'lost'
+export interface Hud {
+  phase: Phase; score: number; metres: number; laurels: number; mult: number; flame: number
+  /** Charge of Kairos, 0 to 1, and whether it is running. */
+  kairos: number; still: boolean
+  realm: RealmId
+  /** Realms flown through from door to door in this run. */
+  visited: God[]
+  /** The three gods ahead, once their doors are close enough to read. */
+  doors: God[] | null
+  cause: string
+  toast: { id: number; text: string; big: boolean }
+}
 
-const PITCH = 22, FRONT = 13.6, SLOTS = 17, LEDGE = 32
-const COURSE = 1430
+export const CLOAKS = {
+  ivory: ['#e9e0cf', '#c4933f', '#6e4a14'], storm: ['#16274a', '#cfd8e6', '#cfd8e6'], tide: ['#0f5257', '#d9c48a', '#d9c48a'], emerald: ['#0d4a30', '#d3a552', '#d3a552'],
+  dawn: ['#d9a08e', '#a5702a', '#6b3a22'], ember: ['#5c1014', '#d79a4a', '#d79a4a'], olympian: ['#c8973d', '#4a2c08', '#2d1a04'],
+} as const
+export type CloakId = keyof typeof CLOAKS
+
+const CAUSES: Record<Kind, string> = {
+  arch: 'You met the arch at full speed', aqueduct: 'The aqueduct did not move', doors: 'You hesitated at the crossroads', bolt: 'Zeus does not miss twice',
+  wave: 'Poseidon pulled you under', soul: 'The shades of Hades kept your fire', column: 'A temple of Kronos fell on you', titan: 'You flew into a titan',
+}
+
+const FRONT = 13.6, SLOTS = 17, LEDGE = 32
+const CAP: Record<Kind, number> = { arch: 10, aqueduct: 10, doors: 3, bolt: 40, wave: 6, soul: 40, column: 14, titan: 3 }
 
 export class Engine {
   r: THREE.WebGLRenderer
@@ -30,7 +53,11 @@ export class Engine {
   onSlow: () => void = () => {}
   phase: Phase = 'ledge'
   auto = false
+  paused = false
   steer = { x: 0, y: 0 }
+  readonly sound = new Sound()
+  /** Everyone who flies with the same seed flies through the same city. */
+  seed = 'antara'
 
   private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(64, 1, 0.1, 1800); private mcam = new THREE.PerspectiveCamera()
   private post: Post; private mirror: THREE.WebGLRenderTarget
@@ -48,13 +75,17 @@ export class Engine {
   private inst: Record<string, THREE.InstancedMesh> = {}
   private blockI!: THREE.InstancedMesh
   private slot0 = NaN
-  private boxes: Box[] = []; private rings: { z: number; x: number; y: number; hit: boolean; pop: number }[] = []; private path: [number, number, number][] = []
-  private gates: { z: number; kind: 'arch' | 'aqueduct' }[] = []
+  private hazards: Hazard[] = []; private laurels: Laurel[] = []; private path: Point[] = []; private gates = new Set<number>()
+  private marks!: THREE.InstancedBufferAttribute; private torch = new THREE.PointLight(0xffffff, 0, 34, 2); private fire!: THREE.InstancedMesh
+  private realm: RealmId = 'city'; private depth = 0; private visited: God[] = []; private doorZ = 0
+  private flame = 1; private score = 0; private chain = 0; private got = 0; private charge = 0; private still = 0; private stillAmt = 0; private cause = ''
+  private toast = { id: 0, text: '', big: false }
+  private flash = new THREE.Vector3(); private lampAmt = 1; private fogAmt = 1; private rainAmt = 1; private embers = 0
   private dust!: THREE.InstancedMesh; private dustP: { p: THREE.Vector3; v: THREE.Vector3; life: number; r: number }[] = []
 
   private time = 0; private pos = new THREE.Vector3(); private vel = new THREE.Vector3(); private bank = 0; private climb = 0; private spread = 0; private prone = 0
   private camPos = new THREE.Vector3(); private look = new THREE.Vector3(); private camReady = false
-  private phaseT = 0; private lives = 3; private got = 0; private hurt = 0; private safe = 0; private fade = 0; private walk = 0; private shake = 0
+  private phaseT = 0; private hurt = 0; private safe = 0; private fade = 0; private shake = 0
   private wipeFrom = 8; private wipeT = 1
   private raf = 0; private last = 0; private slow = 0; private ratio = 1; private w = 1; private h = 1
   private rainOff = new THREE.Vector3()
@@ -96,10 +127,13 @@ export class Engine {
     this.clay = C(0x8291ac); this.clayDark = new THREE.MeshStandardMaterial({ color: 0x1b2130, roughness: 0.7 }); this.clayCloak = C(0xc6cbd6, false); this.clayRoad = C(0x39404f, false)
     this.blockM = new THREE.MeshLambertMaterial({ color: 0x8b9ab8 }); this.blockDark = new THREE.MeshLambertMaterial({ color: 0x1d2333 })
     this.signM = new THREE.MeshBasicMaterial({ map: signTexture(), color: new THREE.Color(5.2, 2.5, 0.75), side: THREE.DoubleSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })
-    this.buildCourse(); this.buildCity(); await rest(0.62)
+    this.buildCity(); await rest(0.62)
     this.buildLandmark(); this.buildStreet(); await rest(0.72)
     const statue = statueGeometry(lowTex ? 0.045 : 0.034); await rest(0.8)
     this.instanced('statue', statue, this.mats.marble, this.clay, 2 * SLOTS)
+    // Bronze, like the Colossus of Rhodes
+    this.instanced('colossus', statue, lampLit(new THREE.MeshStandardMaterial({ color: 0x9a6a38, metalness: 0.85, roughness: 0.42, vertexColors: true, envMapIntensity: 1.3 })), this.clay, 12)
+    this.effect('soul', statue, soulMaterial(), CAP.soul)
     const body = bodyGeometry(lowTex ? 0.022 : 0.0165); await rest(0.92)
     this.figure = new Figure(body, this.mats.body, this.mats.fgold, this.blockDark)
     this.swaps.push({ m: this.figure.skin, full: this.mats.body, clay: this.clayDark })
@@ -107,7 +141,7 @@ export class Engine {
     this.swaps.push({ m: this.cloak.mesh, full: this.mats.cloak, clay: this.clayCloak })
     this.buildAir()
     const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), this.sky); sky.frustumCulled = false; sky.renderOrder = 10
-    this.scene.add(sky, this.hemi, this.moon, this.moon.target, this.detail, this.blocks, this.acro, this.acroB, this.emissive, this.beams, this.figure.root, this.cloak.mesh)
+    this.scene.add(sky, this.hemi, this.moon, this.moon.target, this.detail, this.blocks, this.acro, this.acroB, this.emissive, this.beams, this.figure.root, this.cloak.mesh, this.torch)
     this.moon.castShadow = !this.low; this.moon.shadow.mapSize.set(2048, 2048); this.moon.shadow.bias = -0.0006; this.moon.shadow.normalBias = 0.06
     const sc = this.moon.shadow.camera; sc.left = sc.bottom = -48; sc.right = sc.top = 48; sc.near = 1; sc.far = 220
     this.environment()
@@ -130,33 +164,21 @@ export class Engine {
     return m
   }
 
-  /** Waypoints, gates, laurels and collision boxes for one run. */
-  private buildCourse() {
-    this.path = [[30, 0, LEDGE + 1.2], [-6, 0, LEDGE + 1.2], [-120, 0, 11]]
-    const kinds = ['aqueduct', 'arch', 'aqueduct', 'arch', 'arch', 'aqueduct', 'arch', 'aqueduct', 'arch'] as const
-    kinds.forEach((kind, i) => {
-      const z = -PITCH * (9 + i * 6)
-      this.gates.push({ z, kind })
-      const over = i % 3 === 2, side = hash(i * 7 + 2) > 0.5 ? 1 : -1
-      if (kind === 'arch') {
-        this.path.push([z + 62, side * 5.5, 7 + hash(i) * 7], [z, 0, 7.4])
-        for (const s of [-1, 1]) this.boxes.push({ z0: z - 3, z1: z + 3, x0: s > 0 ? 5.6 : -13, x1: s > 0 ? 13 : -5.6, y0: 0, y1: 19.6 })
-        this.boxes.push({ z0: z - 3, z1: z + 3, x0: -5.6, x1: 5.6, y0: 14.6, y1: 19.6 })
-      } else {
-        this.path.push([z + 62, side * 6, 8 + hash(i + 40) * 6], [z, over ? side * 3 : 0, over ? 14.5 : 4.3])
-        for (const x of [-12, -4.1, 4.1, 12]) this.boxes.push({ z0: z - 1.4, z1: z + 1.4, x0: x - 1, x1: x + 1, y0: 0, y1: 9.6 })
-        this.boxes.push({ z0: z - 1.6, z1: z + 1.6, x0: -13, x1: 13, y0: 8.7, y1: 11 })
-      }
-    })
-    this.path.push([-COURSE, 0, 6], [-COURSE - 400, 0, 6])
-    for (let z = -95; z > -COURSE + 20; z -= 44) { const [x, y] = this.at(z); this.rings.push({ z, x, y, hit: false, pop: 0 }) }
+  private effect(name: string, g: THREE.BufferGeometry, m: THREE.Material, n: number) {
+    const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.renderOrder = 16
+    // Shaders that read the instance colour need the attribute from the first draw
+    if (name === 'bolt' || name === 'veil') o.setColorAt(0, new THREE.Color(0, 0, 0))
+    this.inst[name] = o; this.scene.add(o); return o
   }
-  private at(z: number): [number, number] {
-    const p = this.path
-    let i = 0
-    while (i < p.length - 2 && p[i + 1][0] > z) i++
-    let t = Math.min(1, Math.max(0, (p[i][0] - z) / (p[i][0] - p[i + 1][0]))); t = t * t * (3 - 2 * t)
-    return [p[i][1] + (p[i + 1][1] - p[i][1]) * t, p[i][2] + (p[i + 1][2] - p[i][2]) * t]
+
+  /** Appends the next leg of the city and forgets what is far behind. */
+  private extend(realm: RealmId) {
+    const z = this.doorZ, leg = plan(this.seed, z, realm, this.depth), back = this.pos.z + 60
+    this.hazards = [...this.hazards.filter(h => h.z < back), ...leg.hazards]
+    this.laurels = [...this.laurels.filter(l => l.z < back), ...leg.laurels]
+    this.path = [...this.path.filter(p => p[0] < back + 60), ...leg.path]
+    this.doorZ = leg.end
+    this.gates = new Set(this.hazards.filter(h => h.kind === 'arch' || h.kind === 'aqueduct' || h.kind === 'doors' || h.kind === 'titan').map(h => h.z)); this.slot0 = NaN
   }
 
   private buildCity() {
@@ -200,9 +222,15 @@ export class Engine {
     const plinth = new THREE.BoxGeometry(1.7, 1.9, 1.7).translate(0, 0.95, 0); plinth.setAttribute('color', new THREE.BufferAttribute(new Float32Array(plinth.attributes.position.count * 3).fill(1), 3))
     this.instanced('plinth', plinth, this.mats.marble, this.clay, 2 * SLOTS)
     this.instanced('banner', new THREE.PlaneGeometry(1.9, 7.6, 1, 1), this.mats.banner, this.clayCloak, 2 * SLOTS)
-    const arch = A.archGate(), aq = A.aqueduct()
-    for (const [n, p] of [['arch', arch], ['aqueduct', aq]] as const) { this.instanced(n + 'S', p.stone, this.mats.stone, this.clay, 10); this.instanced(n + 'G', p.gold, this.mats.gold, this.clay, 10) }
-    this.instanced('ring', A.laurelRing(), lampLit(new THREE.MeshStandardMaterial({ color: 0xffb84f, metalness: 1, roughness: 0.25, emissive: 0xff8a1e, emissiveIntensity: 0.32, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 2 })), this.clayCloak, this.rings.length)
+    const arch = A.archGate(), aq = A.aqueduct(), cross = A.crossroads(), pillar = A.pillar()
+    for (const [n, p] of [['arch', arch], ['aqueduct', aq], ['doors', cross], ['column', pillar]] as const) { this.instanced(n + 'S', p.stone, this.mats.stone, this.clay, CAP[n]); this.instanced(n + 'G', p.gold, this.mats.gold, this.clay, CAP[n]) }
+    this.instanced('wave', A.wave(), lampLit(new THREE.MeshStandardMaterial({ color: 0x9be9ee, roughness: 0.16, metalness: 0.1, vertexColors: true, side: THREE.DoubleSide, emissive: 0x0f7f8c, emissiveIntensity: 0.55, envMapIntensity: 2.2 })), this.clayCloak, CAP.wave)
+    const veil = this.effect('veil', new THREE.PlaneGeometry(4.5, 9.2).translate(0, 4.6, 0), portalMaterial(markTexture()), 9)
+    this.marks = new THREE.InstancedBufferAttribute(new Float32Array(9), 1); veil.geometry.setAttribute('glyph', this.marks)
+    this.effect('bolt', new THREE.PlaneGeometry(5, 46, 1, 1).translate(0, 23, 0), boltMaterial(), CAP.bolt)
+    this.effect('eye', new THREE.SphereGeometry(0.018, 10, 8), new THREE.MeshBasicMaterial(), 6)
+    this.fire = this.effect('fire', new THREE.PlaneGeometry(1.5, 2).translate(0, 0.7, 0), flameMaterial(0.8), 1)
+    this.instanced('ring', A.laurelRing(), lampLit(new THREE.MeshStandardMaterial({ color: 0xffb84f, metalness: 1, roughness: 0.25, emissive: 0xff8a1e, emissiveIntensity: 0.32, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 2 })), this.clayCloak, 40)
     const base = A.rostrum()
     for (const [g, m] of [[base.stone, this.mats.stone], [base.gold, this.mats.gold]] as const) { const q = new THREE.Mesh(g, m); q.rotation.y = Math.PI / 2; q.position.z = -0.1; q.receiveShadow = q.castShadow = true; this.detail.add(q); this.swaps.push({ m: q, full: m, clay: this.clay }) }
     const bb = new THREE.Mesh(new THREE.BoxGeometry(23, LEDGE, 14).translate(0, LEDGE / 2, 7), this.blockM); this.blocks.add(bb)
@@ -240,7 +268,7 @@ export class Engine {
     let nb = 0
     const add = (m: THREE.InstancedMesh, x: number, y: number, z: number, ry: number, sx = 1, sy = sx, sz = sx) => { q.setFromAxisAngle(Y, ry); m.setMatrixAt(m.count, M.compose(p.set(x, y, z), q, sc.set(sx, sy, sz))); m.instanceMatrix.needsUpdate = true; return m.count++ }
     const block = (x: number, z: number, w: number, h: number, d: number, y = 0) => { q.identity(); if (nb >= SLOTS * 44) return; this.blockI.setMatrixAt(nb++, M.compose(p.set(x, y, z), q, sc.set(w, h, d))) }
-    const gate = new Set(this.gates.map(g => g.z))
+    const gate = this.gates
     for (let i = 0; i < SLOTS; i++) {
       const s = s0 + i, z = -s * PITCH
       if (s < 0) continue
@@ -267,26 +295,46 @@ export class Engine {
         if (hash(s * 11 + side) > 0.45) add(this.inst.banner, side * (FRONT - 0.72), 10.4, z + (h > 0.5 ? 5.6 : -5.6), side < 0 ? Math.PI / 2 : -Math.PI / 2)
         else if (s % 3 === 1 && this.inst.sign.count < SLOTS) add(this.inst.sign, side * (FRONT - 1.6), 12, z + 7, 0)
       }
-      if (gate.has(z)) { const g = this.gates.find(v => v.z === z)!; if (g.kind === 'arch') { block(-9, z, 7, 19, 5); block(9, z, 7, 19, 5); block(0, z, 12, 4.4, 5, 15) } else { for (const x of [-12, -4.1, 4.1, 12]) block(x, z, 2, 9, 2.2); block(0, z, 26, 2, 3, 9) } }
+      const g = gate.has(z) && this.hazards.find(v => v.z === z)
+      if (g && g.kind === 'arch') { block(-9, z, 7, 19, 5); block(9, z, 7, 19, 5); block(0, z, 12, 4.4, 5, 15) }
+      else if (g && g.kind === 'aqueduct') { for (const x of [-12, -4.1, 4.1, 12]) block(x, z, 2, 9, 2.2); block(0, z, 26, 2, 3, 9) }
     }
     this.blockI.count = nb; this.blockI.instanceMatrix.needsUpdate = true
   }
 
   reset() {
-    this.phase = 'ledge'; this.phaseT = 0; this.lives = 3; this.got = 0; this.hurt = 0; this.safe = 0; this.fade = 0; this.walk = 0; this.camReady = false; this.slot0 = NaN
+    this.phase = 'ledge'; this.phaseT = 0; this.hurt = 0; this.safe = 0; this.fade = 0; this.camReady = false
     this.pos.set(0, LEDGE + 1.2, 0.75); this.vel.set(0, 0, 0); this.bank = this.climb = 0; this.spread = 0; this.prone = 0
-    for (const g of this.rings) { g.hit = false; g.pop = 0 }
-    const M = new THREE.Matrix4()
-    for (const k of ['arch', 'aqueduct'] as const) for (const s of ['S', 'G']) {
-      const m = this.inst[k + s]; m.count = 0
-      for (const g of this.gates) if (g.kind === k) m.setMatrixAt(m.count++, M.makeRotationY(Math.PI / 2).setPosition(0, 0, g.z))
-      m.instanceMatrix.needsUpdate = true
-    }
-    this.emit()
+    this.realm = 'city'; this.depth = 0; this.visited = []; this.doorZ = 0; this.flame = 1; this.score = this.chain = this.got = this.charge = this.still = 0; this.cause = ''
+    this.hazards = []; this.laurels = []; this.path = [[30, 0, LEDGE + 1.2], [-6, 0, LEDGE + 1.2]]; this.dustP = []
+    U.uWave.value = 1e4
+    this.extend('city'); this.air(1); this.sound.realm('city'); this.emit()
   }
   jump() { if (this.phase === 'ledge') { this.phase = 'flight'; this.phaseT = 0; this.vel.set(0, 3.4, -7); this.emit() } }
+  /** Kairos, the opportune moment: the world slows and laurels drift to the hand. */
+  kairos() {
+    if (this.phase !== 'flight' || this.charge < 1 || this.still > 0) return
+    this.still = 3.4; this.charge = 0; this.sound.kairos(true); this.say('Kairos', true)
+  }
+  wear(id: CloakId) {
+    const [a, b, c] = CLOAKS[id], t = cloakTextures(a, b, c), m = this.mats.cloak
+    m.map?.dispose(); m.roughnessMap?.dispose(); m.map = t.map; m.roughnessMap = m.metalnessMap = t.orm
+  }
+  private say(text: string, big = false) { this.toast = { id: this.toast.id + 1, text, big }; this.emit() }
+  private get mult() { return Math.min(9, 1 + Math.floor(this.chain / 5)) }
+  private earn(n: number) { const p = Math.round(n * this.mult * REALMS[this.realm].worth); this.score += p; return p }
+
+  /** Eases the colour and weather of the air towards the current realm. */
+  private air(k: number) {
+    const r = REALMS[this.realm], m = (a: number, b: number) => a + (b - a) * k, v = new THREE.Vector3()
+    U.uFire.value.lerp(v.fromArray(r.fire), k); U.uTint.value.lerp(v.fromArray(r.tint), k); U.uFlood.value = m(U.uFlood.value, r.flood)
+    this.lampAmt = m(this.lampAmt, r.lamp); this.fogAmt = m(this.fogAmt, r.fog); this.rainAmt = m(this.rainAmt, r.rain)
+  }
   setStage(n: number, wipe = true) { if (n === this.stage) return; this.wipeFrom = this.stage; this.stage = n; this.wipeT = wipe ? 0 : 1 }
-  private emit() { this.onHud({ phase: this.phase, rings: this.got, total: this.rings.length, lives: this.lives, progress: Math.min(1, Math.max(0, -this.pos.z / COURSE)) }) }
+  private emit() {
+    const d = this.pos.z - this.doorZ, h = this.hazards.find(v => v.kind === 'doors' && !v.gone)
+    this.onHud({ phase: this.phase, score: Math.round(this.score), metres: Math.max(0, Math.round(-this.pos.z)), laurels: this.got, mult: this.mult, flame: this.flame, kairos: this.still > 0 ? this.still / 3.4 : this.charge, still: this.still > 0, realm: this.realm, visited: this.visited, doors: this.phase === 'flight' && d < 190 && d > 6 ? h?.offer ?? null : null, cause: this.cause, toast: this.toast })
+  }
 
   private burst(x: number, y: number, z: number, n: number) {
     for (let i = 0; i < n; i++) { const a = (i / n) * 6.283, r = 1.75; this.dustP.push({ p: new THREE.Vector3(x + Math.cos(a) * r, y + Math.sin(a) * r, z), v: new THREE.Vector3(Math.cos(a) * 3 + (hash(i + this.time) - 0.5) * 3, Math.sin(a) * 3 + hash(i * 3) * 2, this.vel.z * 0.75 - hash(i * 9) * 5), life: 1, r: i }) }
@@ -294,70 +342,168 @@ export class Engine {
   }
 
   update(dt: number) {
-    this.time += dt; this.phaseT += dt
-    const P = this.pos, V = this.vel, t = this.phaseT
-    let gl = 0, cr = 0, st = 1
-    this.fade = Math.min(1, this.fade + dt * 1.2)
+    // Kairos slows the world but not the hand that steers
+    const w = dt * (1 - 0.6 * this.stillAmt)
+    this.time += w; this.phaseT += dt
+    const P = this.pos, V = this.vel, t = this.phaseT, R = REALMS[this.realm], z0 = P.z
+    let gl = 0, st = 1
+    this.fade = Math.min(1, this.fade + dt * 1.2); this.flash.multiplyScalar(Math.exp(-dt * 5))
     this.safe = Math.max(0, this.safe - dt); this.hurt = Math.max(0, this.hurt - dt * 1.8); this.shake = Math.max(0, this.shake - dt * 2.2)
+    if (this.still > 0) { this.still -= dt; if (this.still <= 0) { this.still = 0; this.sound.kairos(false); this.emit() } }
+    this.stillAmt += ((this.still > 0 ? 1 : 0) - this.stillAmt) * Math.min(1, dt * 7)
+    U.uWave.value -= w * 150
+    this.air(Math.min(1, dt * 2.4))
     let ix = Math.max(-1, Math.min(1, this.steer.x)), iy = Math.max(-1, Math.min(1, this.steer.y))
     if (this.phase === 'ledge') { this.spread += (0.02 - this.spread) * dt * 3; if (this.auto && t > 1.6) this.jump() }
     else if (this.phase === 'flight') {
       gl = 1; st = 0
-      if (this.auto) { const [ax, ay] = this.at(P.z - 24); ix = Math.max(-1, Math.min(1, (ax - P.x) * 0.28)); iy = Math.max(-1, Math.min(1, (ay - P.y) * 0.28)) }
-      const launch = Math.min(1, t / 2.6)
-      V.x += (ix * 12.5 - V.x) * Math.min(1, dt * 3.4)
+      if (this.auto) { const [ax, ay] = along(this.path, P.z + V.z * 0.42); ix = Math.max(-1, Math.min(1, (ax - P.x) * 0.45)); iy = Math.max(-1, Math.min(1, (ay - P.y) * 0.45)) }
+      const launch = Math.min(1, t / 2.6), pace = R.speed * Math.min(1.45, 1 + this.depth * 0.045)
+      V.x += (ix * 12.5 - V.x) * Math.min(1, dt * 4.2)
       if (t < 0.45) V.y -= 13 * dt
-      else { const [, ay] = this.at(P.z - 18), dive = P.z > -110 ? Math.max(-19, (ay - P.y) * 1.15) : iy * 11 - 0.6; V.y += (dive + (P.z > -110 ? iy * 4 : 0) - V.y) * Math.min(1, dt * 2.6) }
-      const sp = 7 + launch * 20.5 - V.y * 0.42
+      else { const first = P.z > -110, [, ay] = along(this.path, P.z - 18), dive = first ? Math.max(-19, (ay - P.y) * 1.15) : iy * 11.5 - 0.3; V.y += (dive + (first ? iy * 4 : 0) - V.y) * Math.min(1, dt * 3.2) }
+      const sp = (7 + launch * 20.5) * pace - V.y * 0.42
       V.z += (-sp - V.z) * Math.min(1, dt * 1.9)
-      P.addScaledVector(V, dt)
-      if (P.x < -8) { P.x = -8; V.x = Math.max(0, V.x) } else if (P.x > 8) { P.x = 8; V.x = Math.min(0, V.x) }
-      if (P.y < 2) { P.y = 2; V.y = Math.max(0, V.y) } else if (P.y > 24 && P.z < -110) { P.y = 24; V.y = Math.min(0, V.y) }
+      P.x += V.x * dt; P.y += V.y * dt; P.z += V.z * w
+      // The sky closes in above the crossroads so that a door must be chosen
+      const near = P.z - this.doorZ, top = near < 75 ? 5.6 + Math.max(0, near - 14) * 0.3 : 24
+      const side = near < 14 ? 6.6 : 8
+      if (P.x < -side) { P.x = -side; V.x = Math.max(0, V.x) } else if (P.x > side) { P.x = side; V.x = Math.min(0, V.x) }
+      if (P.y < 2) { P.y = 2; V.y = Math.max(0, V.y) } else if (P.y > top && P.z < -110) { P.y = Math.max(top, P.y - dt * 16); V.y = Math.min(0, V.y) }
       this.spread += (1 - this.spread) * Math.min(1, dt * 3.2)
-      for (const g of this.rings) if (!g.hit && P.z <= g.z && P.z > g.z - 3) {
-        if (Math.hypot(P.x - g.x, P.y - g.y) < 2.7) { g.hit = true; this.got++; this.burst(g.x, g.y, g.z, 30); this.emit() }
-      }
-      if (this.safe <= 0) for (const b of this.boxes) if (P.z < b.z1 + 0.6 && P.z > b.z0 - 0.6 && P.x > b.x0 - 0.65 && P.x < b.x1 + 0.65 && P.y > b.y0 && P.y < b.y1 + 0.3) {
-        this.lives--; this.hurt = 1; this.safe = 1.8; this.shake = 1; V.z *= 0.3; this.emit()
-        if (this.lives <= 0) { this.phase = 'lost'; this.phaseT = 0; this.emit() }
-        break
-      }
-      if (P.z < -COURSE) { this.phase = 'landing'; this.phaseT = 0; this.emit() }
-      if (Math.floor(this.time * 5) !== Math.floor((this.time - dt) * 5)) this.emit()
-    } else if (this.phase === 'landing') {
-      // Flare: rise upright, brake, touch down in a crouch
-      const k = Math.min(1, t / 1.9)
-      V.x += (-P.x * 1.4 - V.x) * Math.min(1, dt * 3); V.z += ((k < 1 ? -27 * (1 - k * k * 0.9) : 0) - V.z) * Math.min(1, dt * (k < 1 ? 3 : 9))
-      V.y += (Math.max(-9, (1.2 - P.y) * 2.1) - V.y) * Math.min(1, dt * 4)
-      P.addScaledVector(V, dt); if (P.y < 1.2) { P.y = 1.2; V.y = 0 }
-      gl = k < 0.45 ? 1 : 0; st = k > 0.45 && t < 1.75 ? 1 : 0; cr = t >= 1.75 && t < 2.9 ? 1 : 0; if (t >= 2.9) st = 1
-      this.spread += ((t < 1.7 ? 1 : 0.02) - this.spread) * Math.min(1, dt * (t < 1.7 ? 3 : 2.4))
-      if (t > 1.75 && t - dt <= 1.75) this.shake = 0.5
-      if (t > 3.5) { this.phase = 'walk'; this.phaseT = 0; this.emit() }
-    } else if (this.phase === 'walk' || this.phase === 'done') {
-      this.walk += (1 - this.walk) * Math.min(1, dt * 2.2); V.set(0, 0, -1.45 * this.walk); P.addScaledVector(V, dt); this.spread += (0.02 - this.spread) * dt * 2
-      if (this.phase === 'walk' && t > 3) { this.phase = 'done'; this.emit() }
-    } else { gl = 1; st = 0; V.multiplyScalar(1 - dt * 1.5); V.y -= dt * 3; P.addScaledVector(V, dt); P.y = Math.max(1.4, P.y); this.fade = Math.max(0.25, 1 - t * 0.7) }
+      this.score += (z0 - P.z) * R.worth
+      this.gather(); this.meet(z0, w)
+      this.flame = Math.max(0, this.flame - w * Math.min(0.075, 0.02 + this.depth * 0.006) * R.drain * launch)
+      if (this.flame <= 0 && this.phase === 'flight') { this.cause ||= 'The fire burned out'; this.phase = 'lost'; this.phaseT = 0; this.still = 0; this.sound.dies(); this.emit() }
+      if (Math.floor(this.time * 8) !== Math.floor((this.time - w) * 8)) this.emit()
+    } else { gl = 1; st = 0; V.multiplyScalar(1 - dt * 1.5); V.y -= dt * 3; P.addScaledVector(V, dt); P.y = Math.max(1.4, P.y); this.fade = Math.max(0.35, 1 - t * 0.6); this.move(w) }
+    this.sound.tick(-V.z, this.mult, this.phase === 'flight', this.still > 0)
 
     this.bank += (Math.max(-1, Math.min(1, V.x / 11)) * gl - this.bank) * Math.min(1, dt * 4.5)
     this.climb += (Math.max(-0.95, Math.min(0.5, V.y / 24)) * gl - this.climb) * Math.min(1, dt * 4)
     this.prone += (gl - this.prone) * Math.min(1, dt * 3.6)
-    const R = this.figure.root
-    R.rotation.order = 'ZXY'; R.rotation.set(-1.12 * this.prone + this.climb * 0.95, 0, -this.bank * 0.78)
-    this.figure.update(dt, { stand: st, glide: gl, crouch: cr }, this.time, this.walk, this.bank, this.climb)
-    R.position.set(0, -1.2, 0).applyQuaternion(R.quaternion).add(P)
+    const O = this.figure.root
+    O.rotation.order = 'ZXY'; O.rotation.set(-1.12 * this.prone + this.climb * 0.95, 0, -this.bank * 0.78)
+    this.figure.update(dt, { stand: st, glide: gl, crouch: 0 }, this.time, 0, this.bank, this.climb)
+    O.position.set(0, -1.2, 0).applyQuaternion(O.quaternion).add(P)
     this.cloak.step(dt, this.figure, P, V, this.spread, this.time)
-    this.rainOff.x += 0.6 * dt; this.rainOff.y -= 17 * dt
-    this.stream(); this.updateRings(dt); this.updateCamera(dt)
+    this.carry(w)
+    this.rainOff.x += 0.6 * w; this.rainOff.y -= 17 * w
+    this.stream(); this.place(); this.updateRings(w); this.updateCamera(dt, P.z - z0)
     if (this.wipeT < 1) this.wipeT = Math.min(1, this.wipeT + dt / 0.75)
+  }
+
+  /** The stolen fire: a flame in the right hand that lights the city around it. */
+  private carry(w: number) {
+    const O = this.figure.root, f = this.flame, hand = new THREE.Vector3()
+    O.updateMatrixWorld(true); hand.setFromMatrixPosition(this.figure.bone('handR').matrixWorld)
+    const s = f <= 0 ? 0.001 : 0.3 + 0.55 * f
+    this.fire.count = 1; this.fire.setMatrixAt(0, new THREE.Matrix4().makeScale(s, s, s).setPosition(hand)); this.fire.instanceMatrix.needsUpdate = true
+    this.torch.color.setRGB(...U.uFire.value.toArray() as [number, number, number]); this.torch.position.set(hand.x * 0.6 + this.pos.x * 0.4, hand.y + 1.6, hand.z - 3)
+    this.embers += w * f * 16 * this.prone
+    while (this.embers > 1) { this.embers--; const k = this.time * 97 + this.embers * 13; this.dustP.push({ p: hand.clone(), v: new THREE.Vector3((hash(k) - 0.5) * 3, hash(k + 1) * 3, this.vel.z * 0.55), life: 0.32 * hash(k + 2) + 0.12, r: k }) }
+  }
+
+  private gather() {
+    const P = this.pos, reach = this.still > 0 ? 7 : 2.7
+    for (const g of this.laurels) {
+      if (g.hit || g.missed || P.z > g.z) continue
+      if (Math.hypot(P.x - g.x, P.y - g.y) < reach) {
+        const before = this.mult
+        g.hit = true; this.got++; this.chain++; this.flame = Math.min(1, this.flame + 0.05)
+        if (this.still <= 0) this.charge = Math.min(1, this.charge + (this.realm === 'kronos' ? 0.16 : 0.085))
+        this.earn(50); this.burst(g.x, g.y, g.z, 26); this.sound.laurel(this.chain); U.uWave.value = P.z
+        if (this.mult > before) this.say(`\u00d7${this.mult}`, this.mult === 9); else this.emit()
+      } else { g.missed = true; this.chain = Math.max(0, this.chain - 5); this.emit() }
+    }
+  }
+
+  /** Moves the hazards and settles what the figure hit, grazed or chose this frame. */
+  private meet(z0: number, w: number) {
+    const P = this.pos
+    this.move(w)
+    for (const h of this.hazards) {
+      if (h.gone) continue
+      const d = DEPTH[h.kind]
+      if (P.z <= h.z + d && z0 >= h.z - d) {
+        const g = gap(h, P.x, P.y, this.time, 0)
+        h.near = Math.min(h.near, g)
+        if (g < 0.5 && !h.hit && this.safe <= 0) this.strike(h)
+      }
+      if (P.z >= h.z - d || this.phase !== 'flight') continue
+      h.gone = true
+      if (h.kind === 'doors') { this.enter(h); break }
+      if (!h.hit && h.near < 1.5 && this.safe <= 0) {
+        this.chain += 2; this.charge = this.still > 0 ? 0 : Math.min(1, this.charge + 0.12)
+        this.sound.hubris(); this.say(`Hubris +${this.earn(100)}`)
+      }
+    }
+  }
+  private move(w: number) {
+    const P = this.pos
+    for (const h of this.hazards) {
+      const dist = P.z - h.z
+      if (h.gone || dist > 150) continue
+      if (h.kind === 'wave') h.z += 9 * w
+      const wake = h.kind === 'bolt' ? 46 : h.kind === 'column' ? 31 : -1
+      if (!h.woke && dist < wake) {
+        h.woke = true
+        if (h.kind === 'bolt') { this.sound.thunder(); this.flash.set(0.05, 0.07, 0.13) } else { this.sound.fall(); this.shake = Math.max(this.shake, 0.6); this.burst(h.x * -7, 2, h.z, 20) }
+      }
+    }
+  }
+  private strike(h: Hazard) {
+    h.hit = true; this.flame = Math.max(0, this.flame - 0.34); this.chain = 0; this.hurt = 1; this.safe = 1.5; this.shake = 1; this.vel.z *= 0.35
+    this.cause = this.flame <= 0 ? CAUSES[h.kind] : ''
+    this.sound.hit(); this.emit()
+  }
+  private enter(h: Hazard) {
+    let i = 0
+    DOORS.forEach((x, k) => { if (Math.abs(this.pos.x - x) < Math.abs(this.pos.x - DOORS[i])) i = k })
+    const god = h.offer![i]
+    const from = this.realm
+    if (from !== 'city' && !this.visited.includes(from)) this.visited = [...this.visited, from]
+    this.realm = god; this.depth++
+    this.flash.fromArray(REALMS[god].fire).multiplyScalar(0.8); this.shake = 0.5; this.flame = Math.min(1, this.flame + 0.2)
+    U.uWave.value = this.pos.z; this.score += 250 * this.depth
+    this.sound.realm(god); this.extend(god); this.say(REALMS[god].name, true)
+  }
+
+  /** Writes every hazard near the figure into its instanced mesh. */
+  private place() {
+    const M = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), e = new THREE.Euler(), col = new THREE.Color(), I = this.inst, quarter = Math.PI / 2
+    const names = ['archS', 'archG', 'aqueductS', 'aqueductG', 'doorsS', 'doorsG', 'columnS', 'columnG', 'colossus', 'wave', 'soul', 'bolt', 'veil', 'eye']
+    for (const n of names) I[n].count = 0
+    const put = (n: string, x: number, y: number, z: number, rx: number, ry: number, rz: number, s = 1, sy = s) => { const m = I[n]; if (m.count >= m.instanceMatrix.count) return -1; m.setMatrixAt(m.count, M.compose(p.set(x, y, z), q.setFromEuler(e.set(rx, ry, rz)), sc.set(s, sy, s))); return m.count++ }
+    for (const h of this.hazards) {
+      const dist = this.pos.z - h.z
+      if (dist < -30 || dist > 330) continue
+      if (h.kind === 'arch' || h.kind === 'aqueduct') { put(h.kind + 'S', 0, 0, h.z, 0, quarter, 0); put(h.kind + 'G', 0, 0, h.z, 0, quarter, 0) }
+      else if (h.kind === 'doors') {
+        put('doorsS', 0, 0, h.z, 0, quarter, 0); put('doorsG', 0, 0, h.z, 0, quarter, 0)
+        DOORS.forEach((x, i) => {
+          put('colossus', x, 11.6, h.z, 0, Math.PI, 0, 6)
+          const c = put('veil', x, 0, h.z, 0, 0, 0)
+          if (c >= 0) { const god = h.offer![i]; I.veil.setColorAt(c, col.setRGB(...REALMS[god].fire)); this.marks.setX(c, GODS.indexOf(god)) }
+        })
+      }
+      else if (h.kind === 'column') { const a = tip(h, dist); put('columnS', h.x * 11, 0, h.z, 0, 0, h.x * a); put('columnG', h.x * 11, 0, h.z, 0, 0, h.x * a) }
+      else if (h.kind === 'titan') { put('colossus', h.x, -0.5, h.z, 0, Math.PI, 0, 17); for (const s of [-1, 1]) put('eye', h.x + (s * 0.033 + 0.037) * 17, 1.735 * 17 - 0.5, h.z + (0.1 - s * 0.013) * 17, 0, 0, 0, 17) }
+      else if (h.kind === 'wave') put('wave', 0, 0, h.z, 0, 0, 0, 1, h.a)
+      else if (h.kind === 'soul') { const [x, y] = soulAt(h, this.time); if (dist < 200) put('soul', x, y - 2.3, h.z, 0, Math.PI + Math.sin(this.time + h.b) * 0.5, 0, 2.5) }
+      else if (dist < 200 && dist > -6) { const c = put('bolt', h.x, 0, h.z, 0, 0, 0); if (c >= 0) I.bolt.setColorAt(c, col.setRGB(h.woke ? 1 : 0, 0, 0)) }
+    }
+    for (const n of names) I[n].instanceMatrix.needsUpdate = true
+    for (const n of ['veil', 'bolt']) if (I[n].instanceColor) I[n].instanceColor!.needsUpdate = true
+    this.marks.needsUpdate = true
   }
 
   private updateRings(dt: number) {
     const m = this.inst.ring, M = new THREE.Matrix4(), q = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1), s = new THREE.Vector3(), p = new THREE.Vector3()
     m.count = 0
-    for (const g of this.rings) {
+    for (const g of this.laurels) {
       if (g.hit) g.pop += dt * 3
-      if (g.z > this.pos.z + 12 || g.z < this.pos.z - 300 || g.pop >= 1) continue
+      if (g.z > this.pos.z + 12 || g.z < this.pos.z - 300 || g.pop >= 1 || m.count >= 40) continue
       q.setFromAxisAngle(Z, Math.sin(this.time * 1.1 + g.z) * 0.1)
       m.setMatrixAt(m.count++, M.compose(p.set(g.x, g.y, g.z), q, s.setScalar((1 + g.pop * 0.7) * (g.hit ? 1 - g.pop : 1))))
     }
@@ -369,23 +515,23 @@ export class Engine {
     d.instanceMatrix.needsUpdate = true
   }
 
-  private updateCamera(dt: number) {
+  private updateCamera(dt: number, dz: number) {
     const P = this.pos, tall = this.w / this.h < 0.8, g = this.prone, c = new THREE.Vector3(), l = new THREE.Vector3(), t = this.phaseT
     if (this.phase === 'ledge') { c.set(P.x + 0.5, P.y + 1.15, P.z + (tall ? 5 : 4.2)); l.set(P.x, P.y - 0.4, P.z - 12) }
-    else if (this.phase === 'flight' || this.phase === 'lost') {
+    else {
       c.set(P.x * 0.96, P.y + 2.5 + this.climb * -1, P.z + (tall ? 4.5 : 4.9)); l.set(P.x * 0.9 + this.vel.x * 0.1, P.y - 2.6 + this.vel.y * 0.3, P.z - 16)
       if (t < 1.5 && this.phase === 'flight') { const k = 1 - t / 1.5; c.y += k * 0.6; l.y -= k * 5 }
-    } else { const k = Math.min(1, this.phase === 'landing' ? t / 3 : 1); c.set(P.x + 0.7 * k, P.y + 1.75 - 1.35 * k, P.z + 5 - 0.6 * k); l.set(P.x, P.y - 1.4 + 1.9 * k, P.z - 14) }
+    }
     if (!this.camReady) { this.camPos.copy(c); this.look.copy(l); this.camReady = true }
     // The camera rides with the figure along the avenue and eases on the other axes
     const e = 1 - Math.exp(-dt * 6), ez = 1 - Math.exp(-dt * 14)
-    this.camPos.z += this.vel.z * dt; this.look.z += this.vel.z * dt
+    this.camPos.z += dz; this.look.z += dz
     this.camPos.x += (c.x - this.camPos.x) * e; this.camPos.y += (c.y - this.camPos.y) * e; this.camPos.z += (c.z - this.camPos.z) * ez
     this.look.x += (l.x - this.look.x) * e; this.look.y += (l.y - this.look.y) * e; this.look.z += (l.z - this.look.z) * ez
     const sh = this.shake * 0.16 + g * 0.012, T = this.time * 31
     this.cam.position.set(this.camPos.x + Math.sin(T) * sh, Math.max(0.35, this.camPos.y + Math.cos(T * 1.3) * sh), this.camPos.z)
     this.cam.up.set(-this.bank * 0.13, 1, 0).normalize(); this.cam.lookAt(this.look)
-    const f = (tall ? 70 : 58) + g * Math.max(0, -this.vel.z - 18) * 0.42
+    const f = (tall ? 70 : 58) + g * Math.min(14, Math.max(0, -this.vel.z - 18) * 0.42) + this.stillAmt * 7
     this.cam.aspect = this.w / this.h
     if (Math.abs(this.cam.fov - f) > 0.01 || true) { this.cam.fov = f; this.cam.updateProjectionMatrix() }
     this.cam.updateMatrixWorld()
@@ -401,13 +547,13 @@ export class Engine {
     this.figure.skin.geometry.setDrawRange(0, s >= 3 ? Infinity : 0)
     for (const b of this.figure.goldParts) { b.visible = s >= 3; b.material = night ? this.mats.fgold : this.clayCloak }
     this.emissive.visible = s >= 5; this.beams.visible = s >= 6; this.rain.visible = s >= 7
-    U.uLamp.value = s >= 5 ? 95 : 0; U.uGlow.value = s >= 5 ? 1 : 0; U.uWet.value = s >= 7 ? 1 : s >= 4 ? 0.3 : 0; U.uRain.value = s >= 7 ? 1 : 0; U.uReflect.value = s >= 8 ? 1 : 0
+    U.uLamp.value = s >= 5 ? 72 * this.lampAmt * (0.4 + 0.6 * this.flame) : 0; this.torch.intensity = s >= 5 ? 45 * this.flame : 0; this.fire.visible = s >= 5; U.uGlow.value = s >= 5 ? 0.45 + 0.55 * this.lampAmt * this.flame : 0; U.uWet.value = s >= 7 ? 1 : s >= 4 ? 0.3 : 0; U.uRain.value = s >= 7 ? Math.min(1, this.rainAmt) : 0; this.rainM.uniforms.uAmt.value = this.rainAmt; { const c = U.uFire.value; this.signM.color.setRGB(c.x * 5.2, c.y * 4.6, c.z * 3.8); (this.inst.eye.material as THREE.MeshBasicMaterial).color.setRGB(c.x * 9, c.y * 9, c.z * 9); (this.dust.material as THREE.MeshBasicMaterial).color.setRGB(c.x * 3.6, c.y * 3.6, c.z * 3.2) } U.uReflect.value = s >= 8 ? 1 : 0
     this.sky.uniforms.uNight.value = night ? 1 : 0
     this.scene.environmentIntensity = night ? (s === 4 ? 1.6 : 1.15) : 0
     this.hemi.color.set(night ? 0x4d6796 : 0xb9c8e6); this.hemi.groundColor.set(night ? 0x15110e : 0x3c4558); this.hemi.intensity = night ? 0.5 : 1.7
     this.moon.color.set(night ? 0x9fbcf0 : 0xffffff); this.moon.intensity = night ? 2.1 : 2.1
     this.mats.far.emissiveIntensity = s >= 5 ? 0.2 : 0
-    const f = this.post.fog.uniforms; f.uClayAmt.value = night ? 0 : 1; f.uVol.value = s >= 6 ? 1 : 0
+    const f = this.post.fog.uniforms; f.uClayAmt.value = night ? 0 : 1; f.uVol.value = s >= 6 ? 1 : 0; f.uBase.value = this.fogAmt
   }
 
   private draw(s: number, slot: number | null) {
@@ -415,11 +561,11 @@ export class Engine {
     const r = this.r, c = this.cam, P = this.pos
     this.road.position.z = this.roadBlock.position.z = -Math.floor(-P.z / PITCH) * PITCH - 220
     this.moon.position.set(P.x - 34, P.y + 48, P.z - 104); this.moon.target.position.set(P.x, Math.min(P.y, 8), P.z - 20)
-    const az = Math.max(-(COURSE + 230), P.z - 420)
+    const az = P.z - 420
     for (const o of [this.acro, this.acroB, this.beams]) o.position.z = az
     this.rainM.uniforms.uVel.value.copy(this.vel); this.rainM.uniforms.uOff.value.copy(this.rainOff)
     U.uTime.value = this.time
-    this.beam.uniforms.uAmt.value = 0.35 + 0.65 * Math.min(1, (P.z - az) / 420)
+    this.beam.uniforms.uAmt.value = 0.8
     if (s >= 8) {
       // Render the city from below the paving, then project it back on
       const m = this.mcam, d = new THREE.Vector3(0, 0, -1).applyQuaternion(c.quaternion), up = new THREE.Vector3(0, 1, 0).applyQuaternion(c.quaternion)
@@ -433,7 +579,7 @@ export class Engine {
       r.shadowMap.autoUpdate = false
     }
     r.setRenderTarget(this.post.hdr); r.clear(); r.render(this.scene, c); r.shadowMap.autoUpdate = true
-    this.post.finish(c, { bloom: s >= 5 ? 0.42 : s === 4 ? 0.1 : 0, speed: this.prone * Math.min(1, Math.max(0, -this.vel.z - 16) / 16), hurt: this.hurt, fade: this.fade, night: s >= 4 ? 1 : 0 }, slot)
+    this.post.finish(c, { bloom: s >= 5 ? 0.42 : s === 4 ? 0.1 : 0, speed: this.prone * Math.min(1.5, Math.max(0, -this.vel.z - 16) / 16) * (1 - this.stillAmt), still: this.stillAmt, flash: this.flash, hurt: this.hurt, fade: this.fade, night: s >= 4 ? 1 : 0 }, slot)
   }
   render() {
     if (this.wipeT < 1) { this.draw(this.wipeFrom, 0); this.draw(this.stage, 1); this.post.wipe(this.wipeT) } else this.draw(this.stage, null)
@@ -453,13 +599,14 @@ export class Engine {
       // Ease resolution down on slower devices
       this.slow = this.slow * 0.97 + dt * 0.03
       if (this.time > 2 && this.slow > 1 / 38 && this.ratio > 0.6) { this.ratio = Math.max(0.6, Math.min(this.ratio, window.devicePixelRatio || 1) * 0.82); this.slow = 0.016; this.resize(this.w, this.h); this.onSlow() }
-      this.update(dt); this.render()
+      if (!this.paused) this.update(dt)
+      this.render()
     }
     this.raf = requestAnimationFrame(loop)
   }
   stop() { cancelAnimationFrame(this.raf) }
   dispose() {
-    this.disposed = true; this.stop(); this.post.dispose(); this.mirror.dispose()
+    this.disposed = true; this.stop(); this.sound.dispose(); this.post.dispose(); this.mirror.dispose()
     this.scene.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); if (m.material) for (const k of [m.material].flat()) k.dispose() })
     this.r.dispose()
   }
