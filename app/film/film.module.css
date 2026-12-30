@@ -1,0 +1,84 @@
+.main {
+  min-height: 100vh;
+  padding: clamp(2rem, 5vw, 4.5rem) clamp(1rem, 4vw, 3rem) 5rem;
+  background: linear-gradient(#0a0d1e, #171a3c 45%, #0a0d1e);
+  color: #ece6d8;
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 1.25rem;
+  line-height: 1.6;
+}
+.title {
+  margin: 0;
+  text-align: center;
+  font-weight: 300;
+  font-size: clamp(2.6rem, 9vw, 5.5rem);
+  line-height: 1.1;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+}
+.sub {
+  margin: 0.6rem 0 2.2rem;
+  text-align: center;
+  color: #b9c9d8;
+}
+.video {
+  display: block;
+  width: 100%;
+  max-width: 1200px;
+  aspect-ratio: 16 / 9;
+  margin: 0 auto;
+  background: #05070f;
+}
+.chapters {
+  list-style: none;
+  max-width: 1200px;
+  margin: 1.4rem auto 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 0 2rem;
+}
+.chapters button {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid rgba(185, 201, 216, 0.22);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 1.1rem;
+  text-align: left;
+  cursor: pointer;
+}
+.chapters button:hover,
+.chapters button:focus-visible {
+  color: #9adcff;
+}
+.chapters time {
+  color: #93a4b8;
+  font-variant-numeric: tabular-nums;
+}
+.story,
+.notes {
+  max-width: 38rem;
+  margin: 3.2rem auto 0;
+}
+.story p {
+  margin: 0 0 1.1rem;
+  font-size: 1.4rem;
+}
+.notes {
+  margin-top: 2.4rem;
+  color: #a9b8c8;
+}
+.notes p {
+  margin: 0 0 0.7rem;
+}
+.notes a {
+  color: #ece6d8;
+}
