@@ -189,6 +189,14 @@ export function signTexture(): THREE.Texture {
   g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(8, 8, 176, 1008)
   return canvasTex(c)
 }
+/** One glowing letter inside a thin ring. */
+export function letterTexture(ch: string): THREE.Texture {
+  const [c, g] = canvas(256, 256)
+  g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256)
+  g.fillStyle = g.strokeStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `400 190px ${SERIF}`
+  g.fillText(ch, 128, 138); g.lineWidth = 5; g.beginPath(); g.arc(128, 128, 120, 0, 6.3); g.stroke()
+  return canvasTex(c)
+}
 /** White marks of the five gods in a row, in the order of GODS. */
 export function markTexture(): THREE.Texture {
   const [c, g] = canvas(1280, 256)
