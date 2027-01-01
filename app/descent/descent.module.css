@@ -38,14 +38,32 @@
 .doors b { font: 400 clamp(24px, 6vw, 38px)/1 var(--font); color: var(--fire); }
 .doors span { font-size: 13px; line-height: 1.35; color: #efe7d8; text-wrap: balance; }
 
-.kairos { position: absolute; right: 20px; bottom: max(22px, env(safe-area-inset-bottom)); width: 96px; height: 96px; border: 0; border-radius: 50%; display: grid; place-content: center; gap: 1px; color: #ddd3c0; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; background: radial-gradient(closest-side, rgba(5, 7, 12, 0.82) 92%, transparent 93%), conic-gradient(var(--fire) var(--k), rgba(232, 213, 163, 0.22) 0); }
-.kairos b { font: 400 21px/1.1 var(--font); }
-.kairos span { font-size: 12px; color: #b5ab99; }
-.kairos em { font-style: normal; }
-.kairos[data-ready='true'] { color: #fff; box-shadow: 0 0 34px -4px var(--fire); }
-.kairos[data-ready='true'] span { color: var(--fire); }
-.coarse { display: none; }
-@media (pointer: coarse) { .coarse { display: inline; } .fine { display: none; } }
+.powers { position: absolute; right: 18px; bottom: max(20px, env(safe-area-inset-bottom)); display: flex; gap: 10px; pointer-events: none; }
+.power { position: relative; width: 84px; height: 84px; border: 0; border-radius: 50%; display: grid; place-content: center; justify-items: center; gap: 3px; color: #a79d8b; cursor: pointer; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; background: radial-gradient(closest-side, rgba(5, 7, 12, 0.82) 92%, transparent 93%), conic-gradient(var(--fire) var(--k), rgba(232, 213, 163, 0.2) 0); transition: transform 0.08s; }
+.power:active { transform: scale(0.92); }
+.power svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.power b { font: 400 17px/1 var(--font); }
+.power kbd { font: 11px/1 var(--font-sans); color: #b5ab99; }
+.power[data-ready='true'] { color: #fff; }
+.power[data-ready='true'] svg { color: var(--fire); }
+.power[data-active='true'] { color: #fff; box-shadow: 0 0 34px var(--fire); }
+.power[data-id='kairos'][data-ready='true'] { box-shadow: 0 0 30px -4px var(--fire); }
+.power span { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); padding: 7px 11px; background: var(--fire); color: #0b0a08; font: 500 14px/1 var(--font-sans); white-space: nowrap; }
+.power[data-id='dash'] span, .power[data-id='kairos'] span { left: auto; right: 0; transform: none; }
+.power[data-hint='true'] { animation: call 0.5s ease-in-out infinite alternate; }
+@keyframes call { to { box-shadow: 0 0 0 7px rgba(232, 213, 163, 0.28), 0 0 40px var(--fire); } }
+@media (pointer: coarse), (max-width: 640px) {
+  .powers { display: grid; grid-template-columns: 78px 78px; gap: 10px; right: 14px; }
+  .power { position: static; width: 78px; height: 78px; }
+  .power span, .power[data-id='dash'] span, .power[data-id='kairos'] span { left: auto; right: 0; transform: none; }
+  .power kbd { display: none; }
+}
+
+.boss { position: absolute; left: 50%; top: 92px; width: min(420px, 74vw); transform: translateX(-50%); display: grid; gap: 6px; justify-items: center; pointer-events: none; text-shadow: 0 1px 14px rgba(0, 0, 0, 0.95); animation: rise 0.5s ease both; }
+.boss b { font: 400 26px/1 var(--font); }
+.boss i { width: 100%; height: 7px; background: rgba(5, 7, 12, 0.7); }
+.boss em { display: block; height: 100%; background: #ff6a2c; box-shadow: 0 0 16px #ff6a2c; transform-origin: left; transition: transform 0.2s; }
+.boss span { font-size: 13px; }
 
 .won { font: 400 26px var(--font); color: var(--gold-light); }
 .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; }
@@ -69,4 +87,4 @@
 .steps { display: flex; gap: 6px; max-width: 100%; overflow-x: auto; padding: 0 14px; pointer-events: auto; scrollbar-width: none; }
 .steps button[aria-pressed='true'] { background: var(--gold); color: #0b0a08; border-color: var(--gold); }
 .stage :focus-visible { outline: 2px solid var(--gold-light); outline-offset: 3px; }
-@media (prefers-reduced-motion: reduce) { .flame i, .end, .doors { animation-duration: 0.01s; animation-iteration-count: 1; } }
+@media (prefers-reduced-motion: reduce) { .flame i, .end, .doors, .power, .boss { animation-duration: 0.01s; animation-iteration-count: 1; } }

@@ -187,6 +187,15 @@ export const soulMaterial = () => new THREE.ShaderMaterial({
     gl_FragColor = vec4((uFire + 0.12) * (f * 2.4 + 0.16) * smoothstep(-0.05, 0.9, vY) * (0.85 + 0.15 * sin(uTime * 5.0 + vY * 9.0)), 1.0); }`,
 })
 
+/** The Aegis: a shell of light around the figure. */
+export const aegisMaterial = () => new THREE.ShaderMaterial({
+  uniforms: { uTime: U.uTime, uAmt: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: `varying vec3 vN, vV, vP; void main(){ vP = position; vec4 v = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-v.xyz); gl_Position = projectionMatrix * v; }`,
+  fragmentShader: `uniform float uTime, uAmt; varying vec3 vN, vV, vP; void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 3.2);
+    float ring = smoothstep(0.94, 1.0, sin(length(vP.xy) * 20.0 - uTime * 7.0)) * 0.16 * step(0.0, vP.z);
+    gl_FragColor = vec4(vec3(1.0, 0.78, 0.36) * (f * 1.5 + ring) * uAmt * (0.9 + 0.1 * sin(uTime * 14.0)), 1.0); }`,
+})
+
 const FS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`
 const pass = (frag: string, uniforms: Record<string, THREE.IUniform>) => new THREE.ShaderMaterial({ vertexShader: FS, fragmentShader: 'varying vec2 vUv;\n' + frag, uniforms, depthTest: false, depthWrite: false })
 

@@ -2,8 +2,8 @@ import * as THREE from 'three'
 import { bannerTexture, cloakTextures, hash, markTexture, roadTextures, signTexture, stoneTextures } from './textures'
 import * as A from './architecture'
 import { bodyGeometry, Cloak, Figure, statueGeometry } from './figure'
-import { along, DEPTH, DOORS, gap, GODS, PITCH, plan, REALMS, soulAt, tip, type God, type Hazard, type Kind, type Laurel, type Point, type RealmId } from './realms'
-import { beamMaterial, boltMaterial, flameMaterial, lampLit, portalMaterial, Post, rainMaterial, skyMaterial, soulMaterial, U, windowMaterial } from './shaders'
+import { along, BREAKS, DEPTH, DOORS, gap, GODS, isBoss, PITCH, plan, REALMS, soulAt, tip, type God, type Hazard, type Kind, type Laurel, type Point, type RealmId } from './realms'
+import { aegisMaterial, beamMaterial, boltMaterial, flameMaterial, lampLit, portalMaterial, Post, rainMaterial, skyMaterial, soulMaterial, U, windowMaterial } from './shaders'
 import { Sound } from './sound'
 
 export const STAGES = [
@@ -19,10 +19,16 @@ export const STAGES = [
 ] as const
 
 export type Phase = 'ledge' | 'flight' | 'lost'
+export const POWERS = ['fire', 'aegis', 'dash', 'kairos'] as const
+export type Power = (typeof POWERS)[number]
 export interface Hud {
   phase: Phase; score: number; metres: number; laurels: number; mult: number; flame: number
-  /** Charge of Kairos, 0 to 1, and whether it is running. */
-  kairos: number; still: boolean
+  /** How ready each power is, 0 to 1, and which are running. */
+  ready: Record<Power, number>; active: Record<Power, boolean>
+  /** A power worth using right now, until the player has learned it. */
+  hint: Power | null
+  /** Strength left in Talos, 0 to 1. */
+  boss: number | null
   realm: RealmId
   /** Realms flown through from door to door in this run. */
   visited: God[]
@@ -41,10 +47,11 @@ export type CloakId = keyof typeof CLOAKS
 const CAUSES: Record<Kind, string> = {
   arch: 'You met the arch at full speed', aqueduct: 'The aqueduct did not move', doors: 'You hesitated at the crossroads', bolt: 'Zeus does not miss twice',
   wave: 'Poseidon pulled you under', soul: 'The shades of Hades kept your fire', column: 'A temple of Kronos fell on you', titan: 'You flew into a titan',
+  harpy: 'The harpies tore the fire from your hand', urn: '', beacon: '', rock: 'Talos found his mark', talos: 'You flew into Talos',
 }
 
 const FRONT = 13.6, SLOTS = 17, LEDGE = 32
-const CAP: Record<Kind, number> = { arch: 10, aqueduct: 10, doors: 3, bolt: 40, wave: 6, soul: 40, column: 14, titan: 3 }
+const CAP: Record<Kind, number> = { arch: 10, aqueduct: 10, doors: 3, bolt: 40, wave: 6, soul: 40, column: 14, titan: 3, harpy: 24, urn: 12, beacon: 12, rock: 16, talos: 1 }
 
 export class Engine {
   r: THREE.WebGLRenderer
@@ -81,6 +88,9 @@ export class Engine {
   private flame = 1; private score = 0; private chain = 0; private got = 0; private charge = 0; private still = 0; private stillAmt = 0; private cause = ''
   private toast = { id: 0, text: '', big: false }
   private flash = new THREE.Vector3(); private lampAmt = 1; private fogAmt = 1; private rainAmt = 1; private embers = 0
+  private cast = 0; private shield = 0; private shieldWait = 0; private rush = 0; private rushWait = 0; private learned = new Set<Power>(); private hint: Power | null = null
+  private shots: { p: THREE.Vector3; t: Hazard | null; life: number }[] = []; private boss: Hazard | null = null; private bossHp = 1; private hurl = 0; private fallen = 0
+  private aegis = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), aegisMaterial())
   private dust!: THREE.InstancedMesh; private dustP: { p: THREE.Vector3; v: THREE.Vector3; life: number; r: number }[] = []
 
   private time = 0; private pos = new THREE.Vector3(); private vel = new THREE.Vector3(); private bank = 0; private climb = 0; private spread = 0; private prone = 0
@@ -141,7 +151,7 @@ export class Engine {
     this.swaps.push({ m: this.cloak.mesh, full: this.mats.cloak, clay: this.clayCloak })
     this.buildAir()
     const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), this.sky); sky.frustumCulled = false; sky.renderOrder = 10
-    this.scene.add(sky, this.hemi, this.moon, this.moon.target, this.detail, this.blocks, this.acro, this.acroB, this.emissive, this.beams, this.figure.root, this.cloak.mesh, this.torch)
+    this.scene.add(sky, this.hemi, this.moon, this.moon.target, this.detail, this.blocks, this.acro, this.acroB, this.emissive, this.beams, this.figure.root, this.cloak.mesh, this.torch, this.aegis); this.aegis.renderOrder = 18
     this.moon.castShadow = !this.low; this.moon.shadow.mapSize.set(2048, 2048); this.moon.shadow.bias = -0.0006; this.moon.shadow.normalBias = 0.06
     const sc = this.moon.shadow.camera; sc.left = sc.bottom = -48; sc.right = sc.top = 48; sc.near = 1; sc.far = 220
     this.environment()
@@ -178,7 +188,7 @@ export class Engine {
     this.laurels = [...this.laurels.filter(l => l.z < back), ...leg.laurels]
     this.path = [...this.path.filter(p => p[0] < back + 60), ...leg.path]
     this.doorZ = leg.end
-    this.gates = new Set(this.hazards.filter(h => h.kind === 'arch' || h.kind === 'aqueduct' || h.kind === 'doors' || h.kind === 'titan').map(h => h.z)); this.slot0 = NaN
+    this.gates = new Set(this.hazards.filter(h => h.kind === 'arch' || h.kind === 'aqueduct' || h.kind === 'doors' || (h.kind === 'titan' && !h.gone)).map(h => h.z)); this.slot0 = NaN
   }
 
   private buildCity() {
@@ -224,11 +234,19 @@ export class Engine {
     this.instanced('banner', new THREE.PlaneGeometry(1.9, 7.6, 1, 1), this.mats.banner, this.clayCloak, 2 * SLOTS)
     const arch = A.archGate(), aq = A.aqueduct(), cross = A.crossroads(), pillar = A.pillar()
     for (const [n, p] of [['arch', arch], ['aqueduct', aq], ['doors', cross], ['column', pillar]] as const) { this.instanced(n + 'S', p.stone, this.mats.stone, this.clay, CAP[n]); this.instanced(n + 'G', p.gold, this.mats.gold, this.clay, CAP[n]) }
+    const urn = A.urn(), lamp2 = A.lampPost()
+    this.instanced('urn', urn.gold, this.mats.gold, this.clay, CAP.urn)
+    this.instanced('beaconS', lamp2.stone, this.mats.stone, this.clay, CAP.beacon); this.instanced('beaconG', lamp2.gold, this.mats.gold, this.clay, CAP.beacon)
+    const plume = lampLit(new THREE.MeshStandardMaterial({ color: 0x4a3830, metalness: 0.5, roughness: 0.45, vertexColors: true, side: THREE.DoubleSide, emissive: 0x3a0d06, envMapIntensity: 1.4 }))
+    this.instanced('harpy', A.harpyBody(), plume, this.clay, CAP.harpy); this.instanced('wingR', A.harpyWing(1), plume, this.clay, CAP.harpy); this.instanced('wingL', A.harpyWing(-1), plume, this.clay, CAP.harpy)
+    this.instanced('rock', new THREE.IcosahedronGeometry(1.15, 1), new THREE.MeshStandardMaterial({ color: 0x3a241c, roughness: 0.9, emissive: 0xff3a08, emissiveIntensity: 0.16, flatShading: true }), this.clay, CAP.rock)
+    this.effect('heart', new THREE.SphereGeometry(0.75, 14, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 1.1, 0.15) }), 1)
+    this.effect('shot', new THREE.PlaneGeometry(1.5, 2).translate(0, 0.2, 0), flameMaterial(1.1), 40)
     this.instanced('wave', A.wave(), lampLit(new THREE.MeshStandardMaterial({ color: 0x9be9ee, roughness: 0.16, metalness: 0.1, vertexColors: true, side: THREE.DoubleSide, emissive: 0x0f7f8c, emissiveIntensity: 0.55, envMapIntensity: 2.2 })), this.clayCloak, CAP.wave)
     const veil = this.effect('veil', new THREE.PlaneGeometry(4.5, 9.2).translate(0, 4.6, 0), portalMaterial(markTexture()), 9)
     this.marks = new THREE.InstancedBufferAttribute(new Float32Array(9), 1); veil.geometry.setAttribute('glyph', this.marks)
     this.effect('bolt', new THREE.PlaneGeometry(5, 46, 1, 1).translate(0, 23, 0), boltMaterial(), CAP.bolt)
-    this.effect('eye', new THREE.SphereGeometry(0.018, 10, 8), new THREE.MeshBasicMaterial(), 6)
+    this.effect('eye', new THREE.SphereGeometry(0.018, 10, 8), new THREE.MeshBasicMaterial(), 60)
     this.fire = this.effect('fire', new THREE.PlaneGeometry(1.5, 2).translate(0, 0.7, 0), flameMaterial(0.8), 1)
     this.instanced('ring', A.laurelRing(), lampLit(new THREE.MeshStandardMaterial({ color: 0xffb84f, metalness: 1, roughness: 0.25, emissive: 0xff8a1e, emissiveIntensity: 0.32, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 2 })), this.clayCloak, 40)
     const base = A.rostrum()
@@ -306,6 +324,7 @@ export class Engine {
     this.phase = 'ledge'; this.phaseT = 0; this.hurt = 0; this.safe = 0; this.fade = 0; this.camReady = false
     this.pos.set(0, LEDGE + 1.2, 0.75); this.vel.set(0, 0, 0); this.bank = this.climb = 0; this.spread = 0; this.prone = 0
     this.realm = 'city'; this.depth = 0; this.visited = []; this.doorZ = 0; this.flame = 1; this.score = this.chain = this.got = this.charge = this.still = 0; this.cause = ''
+    this.cast = this.shield = this.shieldWait = this.rush = this.rushWait = this.fallen = 0; this.shots = []; this.boss = null; this.hint = null
     this.hazards = []; this.laurels = []; this.path = [[30, 0, LEDGE + 1.2], [-6, 0, LEDGE + 1.2]]; this.dustP = []
     U.uWave.value = 1e4
     this.extend('city'); this.air(1); this.sound.realm('city'); this.emit()
@@ -316,6 +335,88 @@ export class Engine {
     if (this.phase !== 'flight' || this.charge < 1 || this.still > 0) return
     this.still = 3.4; this.charge = 0; this.sound.kairos(true); this.say('Kairos', true)
   }
+  /** Presses one of the four power buttons. */
+  power(id: Power) {
+    if (this.phase !== 'flight') return
+    if (id === 'kairos') { if (this.charge < 1) this.sound.denied(); else { this.learned.add(id); this.kairos() } }
+    else if (id === 'aegis') {
+      if (this.shieldWait > 0) return this.sound.denied()
+      this.shield = 2; this.shieldWait = 9; this.sound.aegis()
+    } else if (id === 'dash') {
+      if (this.rushWait > 0) return this.sound.denied()
+      this.rush = 0.75; this.rushWait = 6.5; this.shake = Math.max(this.shake, 0.35); this.sound.dash()
+    } else {
+      // Fire is thrown from your own flame, so every shot is a bet
+      if (this.cast > 0 || this.flame < 0.08) return this.sound.denied()
+      this.cast = 0.26; this.flame -= 0.028; this.shots.push({ p: this.torch.position.clone().setZ(this.pos.z - 1.5), t: this.target(), life: 1.1 }); this.sound.cast()
+    }
+    this.learned.add(id); this.emit()
+  }
+  /** The thing ahead that thrown fire will seek: threats first, then whatever is nearest. */
+  target(): Hazard | null {
+    let best: Hazard | null = null, score = 1e9
+    for (const h of this.hazards) {
+      const dist = this.pos.z - h.z
+      if (h.gone || !BREAKS[h.kind] || dist < 3 || dist > (h.kind === 'talos' ? 90 : 75)) continue
+      if (this.shots.filter(s => s.t === h).length >= h.hp) continue
+      const [x, y] = this.centre(h), off = Math.hypot(x - this.pos.x, y - this.pos.y)
+      const s = dist + off * 2.2 + (h.kind === 'talos' ? 25 : h.kind === 'beacon' || h.kind === 'titan' ? 30 : 0)
+      if (s < score) { score = s; best = h }
+    }
+    return best
+  }
+  private centre(h: Hazard): [number, number] {
+    return h.kind === 'soul' ? soulAt(h, this.time) : h.kind === 'harpy' || h.kind === 'urn' || h.kind === 'rock' ? [h.x, h.y] : h.kind === 'beacon' ? [h.x, 9] : h.kind === 'column' ? [0, 7] : [h.x, 21]
+  }
+
+  /** Fire, or a dashing body, lands on something that can break. */
+  private smash(h: Hazard, power = 1) {
+    const [x, y] = this.centre(h), big = h.kind === 'talos' || h.kind === 'titan' || h.kind === 'column'
+    h.hp -= power; this.burst(x, y, h.z, big ? 14 : 22); this.sound.smash(big)
+    if (h.hp > 0) { this.earn(25); if (h === this.boss) this.flash.set(0.12, 0.05, 0.02); this.emit(); return }
+    h.gone = true; this.chain++
+    if (h.kind === 'harpy') { this.flame = Math.min(1, this.flame + 0.045); this.say(`Harpy +${this.earn(150)}`) }
+    else if (h.kind === 'urn') { this.flame = Math.min(1, this.flame + 0.16); this.say('Ambrosia') }
+    else if (h.kind === 'beacon') { h.woke = true; this.charge = this.still > 0 ? 0 : Math.min(1, this.charge + 0.3); this.flame = Math.min(1, this.flame + 0.06); U.uWave.value = this.pos.z; this.say(`Beacon lit +${this.earn(200)}`) }
+    else if (h.kind === 'talos') {
+      this.fallen = 0.001; this.boss = null; this.flame = 1; this.charge = 1; this.shake = 1; this.flash.set(0.5, 0.25, 0.08); this.sound.fall(); this.earn(2000); this.chain += 10
+      for (const r of this.hazards) if (r.kind === 'rock') r.gone = true
+      this.say('Talos falls', true)
+    } else { this.slot0 = NaN; if (h.kind === 'titan') this.gates.delete(h.z); this.say(`Broken +${this.earn(h.kind === 'titan' ? 500 : 120)}`) }
+  }
+
+  private flyShots(w: number) {
+    const to = new THREE.Vector3()
+    for (const s of this.shots) {
+      s.life -= w
+      if (s.t && !s.t.gone) {
+        const [x, y] = this.centre(s.t); to.set(x, y, s.t.z).sub(s.p)
+        const step = 125 * w, d = to.length()
+        if (d <= step + 1.5) { s.life = 0; this.smash(s.t) } else s.p.addScaledVector(to, step / d)
+      } else s.p.z -= 125 * w
+      if (hash(this.time * 50 + s.p.z) > 0.3) this.dustP.push({ p: s.p.clone(), v: new THREE.Vector3((hash(s.p.z) - 0.5) * 4, 1, this.vel.z), life: 0.25, r: s.p.z })
+    }
+    this.shots = this.shots.filter(s => s.life > 0)
+  }
+
+  /** Talos strides backwards ahead of the figure and hurls burning rock at where it is going. */
+  private duel(w: number) {
+    const b = this.boss, P = this.pos
+    if (!b) return
+    if (P.z < b.z - 4) { this.boss = null; return }
+    b.b += w
+    const stop = this.doorZ + 105
+    if (P.z - b.z < 62) b.z = Math.max(stop, P.z - 62)
+    if (Math.floor(b.b * 1.6) !== Math.floor((b.b - w) * 1.6)) this.shake = Math.max(this.shake, 0.22)
+    this.hurl -= w
+    if (this.hurl > 0 || P.z - b.z > 75 || P.z - b.z < 30) return
+    const angry = 1 - b.hp / this.bossHp
+    this.hurl = Math.max(0.62, 1.35 - this.depth * 0.03 - angry * 0.45)
+    const t = (P.z - b.z) / (26 - this.vel.z), x = b.x - 3, y = 24, aim = hash(this.time * 31) < 0.7 ? 1 : 0
+    const tx = Math.max(-7.5, Math.min(7.5, P.x + this.vel.x * t * 0.6 * aim + (hash(this.time * 17) - 0.5) * 5)), ty = Math.max(2.5, Math.min(14, P.y + this.vel.y * t * 0.3 * aim))
+    this.hazards.push({ kind: 'rock', z: b.z + 3, x, a: 0, b: this.time, gone: false, hit: false, near: 99, woke: false, y, vx: (tx - x) / t, vy: (ty - y) / t, hp: 1 }); this.sound.fall()
+  }
+
   wear(id: CloakId) {
     const [a, b, c] = CLOAKS[id], t = cloakTextures(a, b, c), m = this.mats.cloak
     m.map?.dispose(); m.roughnessMap?.dispose(); m.map = t.map; m.roughnessMap = m.metalnessMap = t.orm
@@ -333,7 +434,8 @@ export class Engine {
   setStage(n: number, wipe = true) { if (n === this.stage) return; this.wipeFrom = this.stage; this.stage = n; this.wipeT = wipe ? 0 : 1 }
   private emit() {
     const d = this.pos.z - this.doorZ, h = this.hazards.find(v => v.kind === 'doors' && !v.gone)
-    this.onHud({ phase: this.phase, score: Math.round(this.score), metres: Math.max(0, Math.round(-this.pos.z)), laurels: this.got, mult: this.mult, flame: this.flame, kairos: this.still > 0 ? this.still / 3.4 : this.charge, still: this.still > 0, realm: this.realm, visited: this.visited, doors: this.phase === 'flight' && d < 190 && d > 6 ? h?.offer ?? null : null, cause: this.cause, toast: this.toast })
+    this.onHud({ phase: this.phase, score: Math.round(this.score), metres: Math.max(0, Math.round(-this.pos.z)), laurels: this.got, mult: this.mult, flame: this.flame, ready: { fire: this.flame < 0.08 ? 0 : 1 - Math.max(0, this.cast) / 0.26, aegis: this.shield > 0 ? this.shield / 2 : 1 - this.shieldWait / 9, dash: this.rush > 0 ? this.rush / 0.75 : 1 - this.rushWait / 6.5, kairos: this.still > 0 ? this.still / 3.4 : this.charge },
+      active: { fire: false, aegis: this.shield > 0, dash: this.rush > 0, kairos: this.still > 0 }, hint: this.hint, boss: this.boss ? this.boss.hp / this.bossHp : null, realm: this.realm, visited: this.visited, doors: this.phase === 'flight' && d < 190 && d > 6 ? h?.offer ?? null : null, cause: this.cause, toast: this.toast })
   }
 
   private burst(x: number, y: number, z: number, n: number) {
@@ -352,28 +454,29 @@ export class Engine {
     if (this.still > 0) { this.still -= dt; if (this.still <= 0) { this.still = 0; this.sound.kairos(false); this.emit() } }
     this.stillAmt += ((this.still > 0 ? 1 : 0) - this.stillAmt) * Math.min(1, dt * 7)
     U.uWave.value -= w * 150
+    this.cast = Math.max(0, this.cast - dt); this.shield = Math.max(0, this.shield - dt); this.shieldWait = Math.max(0, this.shieldWait - dt); this.rush = Math.max(0, this.rush - dt); this.rushWait = Math.max(0, this.rushWait - dt)
     this.air(Math.min(1, dt * 2.4))
     let ix = Math.max(-1, Math.min(1, this.steer.x)), iy = Math.max(-1, Math.min(1, this.steer.y))
     if (this.phase === 'ledge') { this.spread += (0.02 - this.spread) * dt * 3; if (this.auto && t > 1.6) this.jump() }
     else if (this.phase === 'flight') {
       gl = 1; st = 0
       if (this.auto) { const [ax, ay] = along(this.path, P.z + V.z * 0.42); ix = Math.max(-1, Math.min(1, (ax - P.x) * 0.45)); iy = Math.max(-1, Math.min(1, (ay - P.y) * 0.45)) }
-      const launch = Math.min(1, t / 2.6), pace = R.speed * Math.min(1.45, 1 + this.depth * 0.045)
+      const launch = Math.min(1, t / 2.6), pace = R.speed * Math.min(1.6, 1.06 + this.depth * 0.055)
       V.x += (ix * 12.5 - V.x) * Math.min(1, dt * 4.2)
       if (t < 0.45) V.y -= 13 * dt
       else { const first = P.z > -110, [, ay] = along(this.path, P.z - 18), dive = first ? Math.max(-19, (ay - P.y) * 1.15) : iy * 11.5 - 0.3; V.y += (dive + (first ? iy * 4 : 0) - V.y) * Math.min(1, dt * 3.2) }
       const sp = (7 + launch * 20.5) * pace - V.y * 0.42
-      V.z += (-sp - V.z) * Math.min(1, dt * 1.9)
+      V.z += (-sp - (this.rush > 0 ? 34 : 0) - V.z) * Math.min(1, dt * (this.rush > 0 ? 9 : 2.6))
       P.x += V.x * dt; P.y += V.y * dt; P.z += V.z * w
       // The sky closes in above the crossroads so that a door must be chosen
-      const near = P.z - this.doorZ, top = near < 75 ? 5.6 + Math.max(0, near - 14) * 0.3 : 24
+      const near = P.z - this.doorZ, top = near < 75 ? 5.6 + Math.max(0, near - 14) * 0.3 : 16.5
       const side = near < 14 ? 6.6 : 8
       if (P.x < -side) { P.x = -side; V.x = Math.max(0, V.x) } else if (P.x > side) { P.x = side; V.x = Math.min(0, V.x) }
       if (P.y < 2) { P.y = 2; V.y = Math.max(0, V.y) } else if (P.y > top && P.z < -110) { P.y = Math.max(top, P.y - dt * 16); V.y = Math.min(0, V.y) }
       this.spread += (1 - this.spread) * Math.min(1, dt * 3.2)
       this.score += (z0 - P.z) * R.worth
-      this.gather(); this.meet(z0, w)
-      this.flame = Math.max(0, this.flame - w * Math.min(0.075, 0.02 + this.depth * 0.006) * R.drain * launch)
+      this.gather(); this.meet(z0, w); this.duel(w); this.flyShots(w); this.teach()
+      this.flame = Math.max(0, this.flame - w * Math.min(0.1, 0.03 + this.depth * 0.007) * R.drain * launch)
       if (this.flame <= 0 && this.phase === 'flight') { this.cause ||= 'The fire burned out'; this.phase = 'lost'; this.phaseT = 0; this.still = 0; this.sound.dies(); this.emit() }
       if (Math.floor(this.time * 8) !== Math.floor((this.time - w) * 8)) this.emit()
     } else { gl = 1; st = 0; V.multiplyScalar(1 - dt * 1.5); V.y -= dt * 3; P.addScaledVector(V, dt); P.y = Math.max(1.4, P.y); this.fade = Math.max(0.35, 1 - t * 0.6); this.move(w) }
@@ -400,17 +503,20 @@ export class Engine {
     const s = f <= 0 ? 0.001 : 0.3 + 0.55 * f
     this.fire.count = 1; this.fire.setMatrixAt(0, new THREE.Matrix4().makeScale(s, s, s).setPosition(hand)); this.fire.instanceMatrix.needsUpdate = true
     this.torch.color.setRGB(...U.uFire.value.toArray() as [number, number, number]); this.torch.position.set(hand.x * 0.6 + this.pos.x * 0.4, hand.y + 1.6, hand.z - 3)
+    if (this.fallen > 0) this.fallen += w * 0.9
+    this.aegis.visible = this.shield > 0 || this.rush > 0
+    if (this.aegis.visible) { this.aegis.position.copy(this.pos).y -= 0.1; this.aegis.scale.set(1.5, 1.25, this.rush > 0 ? 2.6 : 1.5); (this.aegis.material as THREE.ShaderMaterial).uniforms.uAmt.value = this.rush > 0 ? 0.28 : Math.min(1, this.shield * 3) }
     this.embers += w * f * 16 * this.prone
     while (this.embers > 1) { this.embers--; const k = this.time * 97 + this.embers * 13; this.dustP.push({ p: hand.clone(), v: new THREE.Vector3((hash(k) - 0.5) * 3, hash(k + 1) * 3, this.vel.z * 0.55), life: 0.32 * hash(k + 2) + 0.12, r: k }) }
   }
 
   private gather() {
-    const P = this.pos, reach = this.still > 0 ? 7 : 2.7
+    const P = this.pos, reach = this.still > 0 ? 7 : 2.4
     for (const g of this.laurels) {
       if (g.hit || g.missed || P.z > g.z) continue
       if (Math.hypot(P.x - g.x, P.y - g.y) < reach) {
         const before = this.mult
-        g.hit = true; this.got++; this.chain++; this.flame = Math.min(1, this.flame + 0.05)
+        g.hit = true; this.got++; this.chain++; this.flame = Math.min(1, this.flame + 0.042)
         if (this.still <= 0) this.charge = Math.min(1, this.charge + (this.realm === 'kronos' ? 0.16 : 0.085))
         this.earn(50); this.burst(g.x, g.y, g.z, 26); this.sound.laurel(this.chain); U.uWave.value = P.z
         if (this.mult > before) this.say(`\u00d7${this.mult}`, this.mult === 9); else this.emit()
@@ -428,12 +534,16 @@ export class Engine {
       if (P.z <= h.z + d && z0 >= h.z - d) {
         const g = gap(h, P.x, P.y, this.time, 0)
         h.near = Math.min(h.near, g)
-        if (g < 0.5 && !h.hit && this.safe <= 0) this.strike(h)
+        if (g < 0.5 && !h.hit) {
+          if (h.kind === 'urn' || (this.rush > 0 && BREAKS[h.kind] && h.kind !== 'talos' && h.kind !== 'titan')) { this.smash(h, 9); continue }
+          if (this.shield > 0 && h.kind !== 'doors') { h.hit = true; this.charge = this.still > 0 ? 0 : Math.min(1, this.charge + 0.2); this.chain += 2; this.shake = 0.5; this.flash.set(0.16, 0.11, 0.04); this.sound.smash(true); this.say(`Parried +${this.earn(200)}`) }
+          else if (this.safe <= 0) this.strike(h)
+        }
       }
       if (P.z >= h.z - d || this.phase !== 'flight') continue
       h.gone = true
       if (h.kind === 'doors') { this.enter(h); break }
-      if (!h.hit && h.near < 1.5 && this.safe <= 0) {
+      if (h.kind !== 'urn' && h.kind !== 'beacon' && !h.hit && h.near < 1.5 && this.safe <= 0) {
         this.chain += 2; this.charge = this.still > 0 ? 0 : Math.min(1, this.charge + 0.12)
         this.sound.hubris(); this.say(`Hubris +${this.earn(100)}`)
       }
@@ -445,6 +555,13 @@ export class Engine {
       const dist = P.z - h.z
       if (h.gone || dist > 150) continue
       if (h.kind === 'wave') h.z += 9 * w
+      if (h.kind === 'harpy' && dist < 120 && dist > 0) {
+        // Harpies stoop on the figure and only commit to a line at the last moment
+        h.z += 13 * w
+        if (dist > 11) { const k = Math.min(1, w * 2.2), turn = 5.5 + this.depth * 0.25; h.vx += (Math.max(-turn, Math.min(turn, (P.x - h.x) * 1.6)) - h.vx) * k; h.vy += (Math.max(-turn, Math.min(turn, (P.y - h.y) * 1.6)) - h.vy) * k }
+        h.x += h.vx * w; h.y += h.vy * w
+      }
+      if (h.kind === 'rock') { h.z += 26 * w; h.x += h.vx * w; h.y += h.vy * w }
       const wake = h.kind === 'bolt' ? 46 : h.kind === 'column' ? 31 : -1
       if (!h.woke && dist < wake) {
         h.woke = true
@@ -452,8 +569,15 @@ export class Engine {
       }
     }
   }
+  /** Lights up the right button the first time it would save the player. */
+  private teach() {
+    const soon = (k: Kind[], d: number) => this.hazards.some(h => !h.gone && !h.hit && k.includes(h.kind) && this.pos.z - h.z < d && this.pos.z - h.z > 2)
+    const was = this.hint
+    this.hint = !this.learned.has('fire') && soon(['harpy', 'urn', 'talos'], 75) ? 'fire' : !this.learned.has('aegis') && soon(['bolt', 'rock', 'wave', 'soul', 'column'], 40) ? 'aegis' : !this.learned.has('dash') && soon(['harpy', 'soul', 'column'], 34) ? 'dash' : !this.learned.has('kairos') && this.charge >= 1 ? 'kairos' : null
+    if (this.hint !== was) this.emit()
+  }
   private strike(h: Hazard) {
-    h.hit = true; this.flame = Math.max(0, this.flame - 0.34); this.chain = 0; this.hurt = 1; this.safe = 1.5; this.shake = 1; this.vel.z *= 0.35
+    h.hit = true; this.flame = Math.max(0, this.flame - Math.min(0.5, 0.3 + this.depth * 0.03)); this.chain = 0; this.hurt = 1; this.safe = 1.1; this.shake = 1; this.vel.z *= 0.35
     this.cause = this.flame <= 0 ? CAUSES[h.kind] : ''
     this.sound.hit(); this.emit()
   }
@@ -466,18 +590,41 @@ export class Engine {
     this.realm = god; this.depth++
     this.flash.fromArray(REALMS[god].fire).multiplyScalar(0.8); this.shake = 0.5; this.flame = Math.min(1, this.flame + 0.2)
     U.uWave.value = this.pos.z; this.score += 250 * this.depth
-    this.sound.realm(god); this.extend(god); this.say(REALMS[god].name, true)
+    this.sound.realm(god); this.extend(god)
+    if (isBoss(this.depth)) { this.boss = this.hazards.find(v => v.kind === 'talos' && !v.gone) ?? null; this.bossHp = this.boss?.hp ?? 1; this.hurl = 1.5; this.fallen = 0 }
+    this.say(this.boss ? 'Talos' : REALMS[god].name, true)
   }
 
   /** Writes every hazard near the figure into its instanced mesh. */
   private place() {
     const M = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), e = new THREE.Euler(), col = new THREE.Color(), I = this.inst, quarter = Math.PI / 2
-    const names = ['archS', 'archG', 'aqueductS', 'aqueductG', 'doorsS', 'doorsG', 'columnS', 'columnG', 'colossus', 'wave', 'soul', 'bolt', 'veil', 'eye']
+    const names = ['archS', 'archG', 'aqueductS', 'aqueductG', 'doorsS', 'doorsG', 'columnS', 'columnG', 'colossus', 'wave', 'soul', 'bolt', 'veil', 'eye', 'harpy', 'wingR', 'wingL', 'urn', 'beaconS', 'beaconG', 'rock', 'shot', 'heart']
     for (const n of names) I[n].count = 0
     const put = (n: string, x: number, y: number, z: number, rx: number, ry: number, rz: number, s = 1, sy = s) => { const m = I[n]; if (m.count >= m.instanceMatrix.count) return -1; m.setMatrixAt(m.count, M.compose(p.set(x, y, z), q.setFromEuler(e.set(rx, ry, rz)), sc.set(s, sy, s))); return m.count++ }
+    const eyes = (h: Hazard, y: number) => { for (const s of [-1, 1]) put('eye', h.x + (s * 0.033 + 0.037) * 17, 1.735 * 17 + y, h.z + (0.1 - s * 0.013) * 17, 0, 0, 0, 17) }
+    for (const s of this.shots) put('shot', s.p.x, s.p.y, s.p.z, 0, 0, 0, 1.1)
     for (const h of this.hazards) {
       const dist = this.pos.z - h.z
       if (dist < -30 || dist > 330) continue
+      if (h.kind === 'talos') {
+        // Alive he strides; beaten he topples away from the figure
+        const f = h.gone ? Math.min(1, this.fallen) ** 2 * 1.5 : 0, y = h.gone ? -0.5 : Math.abs(Math.sin(h.b * 5)) * 0.7 - 0.5
+        if (h.gone && this.fallen <= 0) continue
+        put('colossus', h.x, y, h.z, 0, Math.PI, 0, 17); if (f) { I.colossus.setMatrixAt(I.colossus.count - 1, M.compose(p.set(h.x, y, h.z), q.setFromEuler(e.set(-f, Math.PI, 0, 'XYZ')), sc.setScalar(17))) }
+        else { eyes(h, y); put('heart', h.x + 0.6, 22.4 + y, h.z + 2, 0, 0, 0, 1 + Math.sin(this.time * 9) * 0.14) }
+        continue
+      }
+      if (h.kind === 'beacon') { put('beaconS', h.x, 0, h.z, 0, 0, 0, 1.9); put('beaconG', h.x, 0, h.z, 0, 0, 0, 1.9); if (h.woke) put('shot', h.x, 9.4, h.z, 0, 0, 0, 3.2); continue }
+      if (h.gone && BREAKS[h.kind] && h.hp <= 0) continue
+      if (h.kind === 'harpy') {
+        if (dist > 190) continue
+        const roll = -h.vx * 0.07, flap = Math.sin(this.time * 9 + h.b) * 0.65 + 0.15
+        put('harpy', h.x, h.y, h.z, h.vy * 0.04, 0, roll, 1.35); put('wingR', h.x, h.y + 0.1, h.z, 0, 0, roll + flap, 1.35); put('wingL', h.x, h.y + 0.1, h.z, 0, 0, roll - flap, 1.35)
+        for (const s of [-1, 1]) put('eye', h.x + s * 0.19, h.y + 0.18, h.z + 1.5, 0, 0, 0, 3.2)
+        continue
+      }
+      if (h.kind === 'urn') { put('urn', h.x, h.y + Math.sin(this.time * 2 + h.b) * 0.25, h.z, 0, this.time * 1.3, 0.12, 1.15); continue }
+      if (h.kind === 'rock') { put('rock', h.x, h.y, h.z, this.time * 5, this.time * 3, 0); put('shot', h.x, h.y, h.z - 0.6, 0, 0, 0, 1.7); continue }
       if (h.kind === 'arch' || h.kind === 'aqueduct') { put(h.kind + 'S', 0, 0, h.z, 0, quarter, 0); put(h.kind + 'G', 0, 0, h.z, 0, quarter, 0) }
       else if (h.kind === 'doors') {
         put('doorsS', 0, 0, h.z, 0, quarter, 0); put('doorsG', 0, 0, h.z, 0, quarter, 0)
@@ -488,7 +635,7 @@ export class Engine {
         })
       }
       else if (h.kind === 'column') { const a = tip(h, dist); put('columnS', h.x * 11, 0, h.z, 0, 0, h.x * a); put('columnG', h.x * 11, 0, h.z, 0, 0, h.x * a) }
-      else if (h.kind === 'titan') { put('colossus', h.x, -0.5, h.z, 0, Math.PI, 0, 17); for (const s of [-1, 1]) put('eye', h.x + (s * 0.033 + 0.037) * 17, 1.735 * 17 - 0.5, h.z + (0.1 - s * 0.013) * 17, 0, 0, 0, 17) }
+      else if (h.kind === 'titan') { put('colossus', h.x, -0.5, h.z, 0, Math.PI, 0, 17); eyes(h, -0.5) }
       else if (h.kind === 'wave') put('wave', 0, 0, h.z, 0, 0, 0, 1, h.a)
       else if (h.kind === 'soul') { const [x, y] = soulAt(h, this.time); if (dist < 200) put('soul', x, y - 2.3, h.z, 0, Math.PI + Math.sin(this.time + h.b) * 0.5, 0, 2.5) }
       else if (dist < 200 && dist > -6) { const c = put('bolt', h.x, 0, h.z, 0, 0, 0); if (c >= 0) I.bolt.setColorAt(c, col.setRGB(h.woke ? 1 : 0, 0, 0)) }
@@ -579,7 +726,7 @@ export class Engine {
       r.shadowMap.autoUpdate = false
     }
     r.setRenderTarget(this.post.hdr); r.clear(); r.render(this.scene, c); r.shadowMap.autoUpdate = true
-    this.post.finish(c, { bloom: s >= 5 ? 0.42 : s === 4 ? 0.1 : 0, speed: this.prone * Math.min(1.5, Math.max(0, -this.vel.z - 16) / 16) * (1 - this.stillAmt), still: this.stillAmt, flash: this.flash, hurt: this.hurt, fade: this.fade, night: s >= 4 ? 1 : 0 }, slot)
+    this.post.finish(c, { bloom: s >= 5 ? 0.42 : s === 4 ? 0.1 : 0, speed: this.prone * Math.min(1.5, Math.max(0, -this.vel.z - 16) / 16) * (1 - this.stillAmt) + (this.rush > 0 ? 1.2 : 0), still: this.stillAmt, flash: this.flash, hurt: this.hurt, fade: this.fade, night: s >= 4 ? 1 : 0 }, slot)
   }
   render() {
     if (this.wipeT < 1) { this.draw(this.wipeFrom, 0); this.draw(this.stage, 1); this.post.wipe(this.wipeT) } else this.draw(this.stage, null)

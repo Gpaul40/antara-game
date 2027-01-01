@@ -347,6 +347,35 @@ export function crossroads(): Proto {
   }
   return k.done(H + 2.6, 26, 3)
 }
+/** Amphora of ambrosia. */
+export function urn(): Proto {
+  const k = new Kit()
+  k.g.lathe(0, 0, [[0.2, -1.1], [0.34, -1], [0.16, -0.85], [0.5, -0.45], [0.78, 0.15], [0.7, 0.55], [0.3, 0.8], [0.24, 1.15], [0.42, 1.3], [0.3, 1.28], [0, 1.2]], 20)
+  for (const s of [-1, 1]) for (let i = 0; i < 8; i++) {
+    const p = (t: number): V => [s * (0.3 + Math.sin(t) * 0.52), 0.35 + (1 - Math.cos(t)) * 0.38, 0], a = p(i / 8 * Math.PI), b = p((i + 1) / 8 * Math.PI)
+    k.g.quad([a[0], a[1], -0.07], [a[0], a[1], 0.07], [b[0], b[1], 0.07], [b[0], b[1], -0.07])
+  }
+  return k.done(2.4, 1.6, 1.6)
+}
+/** Harpy's body, flying towards +Z. */
+export function harpyBody(): THREE.BufferGeometry {
+  const m = new Mesh3()
+  m.lathe(0, 0, [[0, -1.5], [0.1, -1.2], [0.3, -0.5], [0.4, 0.1], [0.3, 0.55], [0.15, 0.75], [0.22, 0.95], [0.17, 1.2], [0.05, 1.5], [0, 1.6]], 10)
+  for (let i = -2; i <= 2; i++) m.quad([i * 0.06 - 0.05, -1.2, 0], [i * 0.06 + 0.05, -1.2, 0], [i * 0.22 + 0.09, -2.4, 0], [i * 0.22 - 0.09, -2.4, 0], 0.7)
+  return m.build().rotateX(Math.PI / 2)
+}
+/** One feathered wing, rooted at the origin and reaching sideways, its feathers hanging down and back. */
+export function harpyWing(side: 1 | -1): THREE.BufferGeometry {
+  const m = new Mesh3(), at = (x: number, y: number, z: number): V => [x * side, y * 0.57 + z * 0.82, z * 0.57 - y * 0.82]
+  // Two overlapping rows: long flight feathers, and short coverts over the arm
+  for (const [n, len, lift] of [[13, 1, 0], [11, 0.5, 0.05]]) for (let i = 0; i < n; i++) {
+    const t = i / (n - 1), x = 0.1 + t * 1.9, z = 0.3 + Math.sin(t * 2.4) * 0.5, l = (0.95 + Math.sin(t * 2.3 + 0.3) * 0.75) * len, a = t * t * 1.25, y = lift + 0.006 * i
+    const dx = Math.sin(a) * l, dz = -Math.cos(a) * l, wx = Math.cos(a) * 0.14, wz = Math.sin(a) * 0.14, g = 0.72 + 0.28 * (i % 2)
+    m.quad(at(x - wx, y, z - wz), at(x + wx, y, z + wz), at(x + dx * 0.8 + wx, y, z + dz * 0.8 + wz), at(x + dx * 0.8 - wx, y, z + dz * 0.8 - wz), g)
+    m.quad(at(x + dx * 0.8 - wx, y, z + dz * 0.8 - wz), at(x + dx * 0.8 + wx, y, z + dz * 0.8 + wz), at(x + dx, y, z + dz), at(x + dx, y, z + dz), g)
+  }
+  return m.build()
+}
 /** A free column, base at the origin, ready to topple. */
 export function pillar(): Proto {
   const k = new Kit()

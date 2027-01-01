@@ -75,6 +75,11 @@ export class Sound {
   }
   laurel(chain: number) { if (this.c) { const s = SCALE[Math.min(SCALE.length - 1, chain % 24)]; this.string(s + this.root, 0.5); if (chain && chain % 5 === 0) this.string(s + this.root + 7, 0.35, 0.07) } }
   hubris() { if (this.c) this.hiss(this.c.currentTime, 0.35, 0.3, 'bandpass', 500, 3200) }
+  cast() { if (this.c) { this.hiss(this.c.currentTime, 0.28, 0.32, 'bandpass', 2600, 380); this.drum(this.c.currentTime, 90, 0.3, 0.16) } }
+  smash(big: boolean) { if (this.c) { this.drum(this.c.currentTime, big ? 46 : 110, big ? 0.8 : 0.4, big ? 0.6 : 0.2); this.hiss(this.c.currentTime, big ? 0.7 : 0.22, 0.35, 'highpass', 3800, 900); this.string(this.root + (big ? 7 : 12), 0.3) } }
+  aegis() { if (this.c) [0, 7, 14].forEach((s, i) => this.string(s + this.root, 0.35, i * 0.03)) }
+  dash() { if (this.c) this.hiss(this.c.currentTime, 0.7, 0.5, 'bandpass', 300, 2800) }
+  denied() { if (this.c) this.drum(this.c.currentTime, 120, 0.12, 0.08) }
   hit() { if (this.c) { this.drum(this.c.currentTime, 42, 1, 0.7); this.hiss(this.c.currentTime, 0.4, 0.5, 'lowpass', 1800, 120) } }
   thunder() { if (this.c) { this.hiss(this.c.currentTime, 0.12, 0.35, 'highpass', 3000, 900); this.hiss(this.c.currentTime + 0.03, 1.5, 0.45, 'lowpass', 700, 60) } }
   fall() { if (this.c) { this.drum(this.c.currentTime, 34, 0.9, 0.9); this.hiss(this.c.currentTime, 0.9, 0.4, 'lowpass', 900, 80) } }

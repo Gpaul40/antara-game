@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import type { CloakId, Engine, Hud } from './engine/engine'
+import type { CloakId, Engine, Hud, Power } from './engine/engine'
 import { REALMS, type God } from './engine/realms'
 import s from './descent.module.css'
 
@@ -16,6 +16,13 @@ const WARDROBE: { id: CloakId; name: string; colour: string; god?: God; how: str
   { id: 'dawn', name: 'Dawn', colour: '#d9a08e', god: 'hermes', how: 'Survive Hermes' },
   { id: 'ember', name: 'Ember', colour: '#8a1a20', god: 'kronos', how: 'Survive Kronos' },
   { id: 'olympian', name: 'Olympian', colour: '#c8973d', how: 'Survive all five' },
+]
+
+const POWERS: { id: Power; name: string; key: string; what: string; icon: string }[] = [
+  { id: 'fire', name: 'Fire', key: 'Space', what: 'Throw fire', icon: 'M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-2 1-4 2-5 0 2 1 3 2 3 1-3 0-6 2-10z' },
+  { id: 'dash', name: 'Dash', key: 'E', what: 'Smash through', icon: 'M4 5l7 7-7 7M12 5l7 7-7 7' },
+  { id: 'aegis', name: 'Aegis', key: 'Q', what: 'Block a hit', icon: 'M12 3l8 3c0 7-2 12-8 15-6-3-8-8-8-15zM12 7v10M8 11h8' },
+  { id: 'kairos', name: 'Kairos', key: 'R', what: 'Slow time', icon: 'M6 3h12M6 21h12M7 3c0 5 4 6 5 9 1-3 5-4 5-9M7 21c0-5 4-6 5-9 1 3 5 4 5 9' },
 ]
 
 interface Save { best: number; day: string; today: number; survived: God[]; cloak: CloakId; muted: boolean }
@@ -91,10 +98,10 @@ export default function Descent() {
     e.seed = new URLSearchParams(window.location.search).get('seed') ?? day()
     e.sound.start(); e.setStage(8, false); setStage(8); setWorkshop(false); setResult(null); e.reset(); e.steer = { x: 0, y: 0 }
   }, [])
-  const act = useCallback(() => {
+  const act = useCallback((id: Power = 'fire') => {
     const e = engine.current
     if (!e || !playing) return
-    if (e.phase === 'ledge') e.jump(); else e.kairos()
+    if (e.phase === 'ledge') e.jump(); else e.power(id)
   }, [playing])
   const again = useCallback(() => { fly(); engine.current?.jump() }, [fly])
   const wear = useCallback((id: CloakId) => { engine.current?.wear(id); keep({ ...saved.current, cloak: id }) }, [keep])
@@ -122,6 +129,8 @@ export default function Descent() {
       if (!ev.repeat && (ev.code === 'Space' || ev.code === 'Enter')) {
         if (engine.current?.phase === 'lost') { if (ev.target === document.body) again() } else if (!(ev.target instanceof HTMLButtonElement)) act()
       }
+      const power = ({ KeyQ: 'aegis', KeyE: 'dash', KeyR: 'kairos' } as Record<string, Power>)[ev.code]
+      if (power && !ev.repeat && !ev.ctrlKey && !ev.metaKey && engine.current?.phase === 'flight') act(power)
       down.add(ev.code); steer()
     }
     const ku = (ev: KeyboardEvent) => { down.delete(ev.code); steer() }
@@ -130,25 +139,36 @@ export default function Descent() {
     return () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', blur) }
   }, [playing, act, again])
 
-  // Mouse steers from the centre of the screen. Touch steers from where the finger landed.
-  const origin = useRef<[number, number] | null>(null)
+  // Mouse steers from the centre of the screen. Touch steers from where the first finger landed.
+  const origin = useRef<{ id: number; x: number; y: number; t: number; far: boolean } | null>(null)
   const move = (ev: React.PointerEvent) => {
     const e = engine.current
     if (!e || !playing) return
     if (ev.pointerType === 'mouse') { e.steer.x = (ev.clientX / window.innerWidth - 0.5) * 3; e.steer.y = -(ev.clientY / window.innerHeight - 0.5) * 3 }
-    else if (origin.current) { e.steer.x = (ev.clientX - origin.current[0]) / 60; e.steer.y = -(ev.clientY - origin.current[1]) / 60 }
+    else if (origin.current?.id === ev.pointerId) {
+      const o = origin.current, x = ev.clientX - o.x, y = ev.clientY - o.y
+      if (Math.hypot(x, y) > 12) o.far = true
+      e.steer.x = x / 60; e.steer.y = -y / 60
+    }
   }
-  const lift = (ev: React.PointerEvent) => { origin.current = null; if (engine.current && ev.pointerType !== 'mouse') engine.current.steer = { x: 0, y: 0 } }
+  const lift = (ev: React.PointerEvent) => {
+    const o = origin.current
+    if (!o || o.id !== ev.pointerId) return
+    origin.current = null
+    if (engine.current) engine.current.steer = { x: 0, y: 0 }
+    if (ev.type === 'pointerup' && !o.far && ev.timeStamp - o.t < 220 && engine.current?.phase === 'flight') act()
+  }
 
-  // A finger down starts steering. Two quick taps, or the round button, call Kairos.
-  const tapped = useRef(0)
+  // A finger down starts steering. A click, a quick tap or a second finger throws fire.
   const press = (ev: React.PointerEvent) => {
-    if (!origin.current) origin.current = [ev.clientX, ev.clientY]
-    if (engine.current?.phase === 'ledge' || ev.pointerType === 'mouse' || ev.timeStamp - tapped.current < 280) act()
-    tapped.current = ev.timeStamp
+    if (ev.pointerType === 'mouse') { if (ev.button === 0) act(); return }
+    const second = origin.current !== null
+    if (!second) origin.current = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t: ev.timeStamp, far: false }
+    if (second) act()
+    else if (engine.current?.phase === 'ledge') { origin.current!.far = true; act() }
   }
 
-  const phase = hud?.phase ?? 'ledge', realm = REALMS[hud?.realm ?? 'city'], charged = (hud?.kairos ?? 0) >= 1
+  const phase = hud?.phase ?? 'ledge', realm = REALMS[hud?.realm ?? 'city']
   const wardrobe = (
     <div className={s.wardrobe} role="group" aria-label="Cloak">
       {WARDROBE.map(w => {
@@ -207,7 +227,7 @@ export default function Descent() {
           </header>}
 
           {phase === 'ledge' && (
-            <button className={s.jump} onClick={act}><b>Leap</b><span>Laurels feed the fire. Hits and time put it out.</span></button>
+            <button className={s.jump} onClick={() => act()}><b>Leap</b><span>Laurels and urns feed the fire.</span><span>Use your powers to fight back.</span></button>
           )}
           {phase === 'flight' && hud.toast.id > 0 && <p key={hud.toast.id} className={`${s.toast} ${hud.toast.big ? s.big : ''}`} aria-live="polite">{hud.toast.text}</p>}
           {hud.doors && (
@@ -215,10 +235,25 @@ export default function Descent() {
               {hud.doors.map(g => <p key={g} style={{ '--fire': REALMS[g].css } as React.CSSProperties}><b>{REALMS[g].name}</b><span>{REALMS[g].bargain}</span></p>)}
             </div>
           )}
+          {phase === 'flight' && hud.boss !== null && (
+            <div className={s.boss} role="meter" aria-label="Talos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hud.boss * 100)}>
+              <b>Talos</b><i><em style={{ transform: `scaleX(${hud.boss})` }} /></i><span>Burn out his heart</span>
+            </div>
+          )}
           {phase === 'flight' && (
-            <button className={s.kairos} data-ready={charged && !hud.still} data-still={hud.still} style={{ '--k': `${hud.kairos * 360}deg` } as React.CSSProperties} onPointerDown={ev => { ev.preventDefault(); act() }} onClick={ev => { if (ev.detail === 0) act() }} aria-label="Kairos: slow time">
-              <b>Kairos</b><span>{hud.still ? 'Time bends' : charged ? <><em className={s.fine}>Space</em><em className={s.coarse}>Tap</em></> : 'Slows time'}</span>
-            </button>
+            <div className={s.powers} role="group" aria-label="Powers">
+              {POWERS.map(p => {
+                const r = hud.ready[p.id]
+                return (
+                  <button key={p.id} className={s.power} data-id={p.id} data-ready={r >= 1} data-active={hud.active[p.id]} data-hint={hud.hint === p.id} aria-label={`${p.name}: ${p.what}`}
+                    style={{ '--k': `${r * 360}deg` } as React.CSSProperties} onPointerDown={ev => { ev.preventDefault(); act(p.id) }} onClick={ev => { if (ev.detail === 0) act(p.id) }}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d={p.icon} /></svg>
+                    <b>{p.name}</b><kbd>{p.key}</kbd>
+                    {hud.hint === p.id && <span>{p.what}</span>}
+                  </button>
+                )
+              })}
+            </div>
           )}
 
           {phase === 'lost' && (
