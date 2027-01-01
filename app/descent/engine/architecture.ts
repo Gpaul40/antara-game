@@ -332,3 +332,95 @@ export function laurelRing(): THREE.BufferGeometry {
   }
   return m.build()
 }
+/** Hecate's crossroads: a wall across the avenue with three doors. */
+export function crossroads(): Proto {
+  const k = new Kit(), s = k.s, H = 9.2, d = 1.3
+  for (const [a, b] of [[-13, -7.7], [-3.1, -2.3], [2.3, 3.1], [7.7, 13]]) {
+    s.box(-d, 0, a, d, H, b)
+    for (const x of [-d - 0.35, d + 0.35]) k.column(x, b > 4 ? a + 0.5 : a < -4 ? b - 0.5 : (a + b) / 2, 0, H, 0.42)
+  }
+  s.box(-d, H, -13, d, H + 1.6, 13, 0.95, true)
+  k.cornice(d + 0.5, H + 1.2, -13, 13, -d - 0.5, 1.1)
+  for (const c of [-5.4, 0, 5.4]) for (const x of [-d - 0.06, d + 0.06]) {
+    k.g.box(x - 0.08, 0, c - 2.42, x + 0.08, H, c - 2.24); k.g.box(x - 0.08, 0, c + 2.24, x + 0.08, H, c + 2.42); k.g.box(x - 0.08, H - 0.2, c - 2.42, x + 0.08, H, c + 2.42, 1, true)
+    k.g.lathe(x, c, [[0, H + 0.2], [0.5, H + 0.5], [0.5, H + 0.7], [0, H + 1]], 12)
+  }
+  return k.done(H + 2.6, 26, 3)
+}
+/** Amphora of ambrosia. */
+export function urn(): Proto {
+  const k = new Kit()
+  k.g.lathe(0, 0, [[0.2, -1.1], [0.34, -1], [0.16, -0.85], [0.5, -0.45], [0.78, 0.15], [0.7, 0.55], [0.3, 0.8], [0.24, 1.15], [0.42, 1.3], [0.3, 1.28], [0, 1.2]], 20)
+  for (const s of [-1, 1]) for (let i = 0; i < 8; i++) {
+    const p = (t: number): V => [s * (0.3 + Math.sin(t) * 0.52), 0.35 + (1 - Math.cos(t)) * 0.38, 0], a = p(i / 8 * Math.PI), b = p((i + 1) / 8 * Math.PI)
+    k.g.quad([a[0], a[1], -0.07], [a[0], a[1], 0.07], [b[0], b[1], 0.07], [b[0], b[1], -0.07])
+  }
+  return k.done(2.4, 1.6, 1.6)
+}
+/** Harpy's body, flying towards +Z. */
+export function harpyBody(): THREE.BufferGeometry {
+  const m = new Mesh3()
+  m.lathe(0, 0, [[0, -1.5], [0.1, -1.2], [0.3, -0.5], [0.4, 0.1], [0.3, 0.55], [0.15, 0.75], [0.22, 0.95], [0.17, 1.2], [0.05, 1.5], [0, 1.6]], 10)
+  for (let i = -2; i <= 2; i++) m.quad([i * 0.06 - 0.05, -1.2, 0], [i * 0.06 + 0.05, -1.2, 0], [i * 0.22 + 0.09, -2.4, 0], [i * 0.22 - 0.09, -2.4, 0], 0.7)
+  return m.build().rotateX(Math.PI / 2)
+}
+/** One feathered wing, rooted at the origin and reaching sideways, its feathers hanging down and back. */
+export function harpyWing(side: 1 | -1): THREE.BufferGeometry {
+  const m = new Mesh3(), at = (x: number, y: number, z: number): V => [x * side, y * 0.57 + z * 0.82, z * 0.57 - y * 0.82]
+  // Two overlapping rows: long flight feathers, and short coverts over the arm
+  for (const [n, len, lift] of [[13, 1, 0], [11, 0.5, 0.05]]) for (let i = 0; i < n; i++) {
+    const t = i / (n - 1), x = 0.1 + t * 1.9, z = 0.3 + Math.sin(t * 2.4) * 0.5, l = (0.95 + Math.sin(t * 2.3 + 0.3) * 0.75) * len, a = t * t * 1.25, y = lift + 0.006 * i
+    const dx = Math.sin(a) * l, dz = -Math.cos(a) * l, wx = Math.cos(a) * 0.14, wz = Math.sin(a) * 0.14, g = 0.72 + 0.28 * (i % 2)
+    m.quad(at(x - wx, y, z - wz), at(x + wx, y, z + wz), at(x + dx * 0.8 + wx, y, z + dz * 0.8 + wz), at(x + dx * 0.8 - wx, y, z + dz * 0.8 - wz), g)
+    m.quad(at(x + dx * 0.8 - wx, y, z + dz * 0.8 - wz), at(x + dx * 0.8 + wx, y, z + dz * 0.8 + wz), at(x + dx, y, z + dz), at(x + dx, y, z + dz), g)
+  }
+  return m.build()
+}
+/** A serpent's head looking along +Z, jaws apart. */
+export function serpent(): THREE.BufferGeometry {
+  const m = new Mesh3()
+  // Cross-sections from the neck to the snout: z, half width, top, bottom
+  const skull: [number, number, number, number][] = [[-1.1, 0.62, 0.55, -0.55], [-0.5, 0.95, 0.72, -0.4], [0.1, 1.02, 0.78, -0.22], [0.6, 0.78, 0.58, -0.12], [1.3, 0.56, 0.34, -0.1], [2, 0.5, 0.3, -0.12], [2.4, 0.3, 0.1, -0.16]]
+  const jaw: [number, number, number, number][] = [[-0.5, 0.8, -0.3, -0.85], [0.3, 0.74, -0.55, -1.15], [1.1, 0.5, -0.92, -1.35], [1.8, 0.36, -1.2, -1.5], [2.05, 0.15, -1.32, -1.46]]
+  const shell = (rows: [number, number, number, number][], sh: number) => {
+    const n = 12, ring = ([z, w, hi, lo]: [number, number, number, number]) => Array.from({ length: n + 1 }, (_, i): V => { const a = i / n * Math.PI * 2, s = Math.sin(a); return [Math.cos(a) * w, (hi + lo) / 2 + Math.sign(s) * Math.pow(Math.abs(s), 0.75) * (hi - lo) / 2, z] })
+    for (let k = 0; k < rows.length - 1; k++) { const a = ring(rows[k]), b = ring(rows[k + 1]); for (let i = 0; i < n; i++) m.quad(a[i], a[i + 1], b[i + 1], b[i], sh * (i % 2 ? 1 : 0.8)) }
+    const end = ring(rows[rows.length - 1]); for (let i = 0; i < n / 2; i++) m.quad(end[i], end[i + 1], end[n - i - 1], end[n - i], sh * 0.8)
+  }
+  shell(skull, 1); shell(jaw, 0.75)
+  // Dark throat between the jaws
+  m.quad([-0.7, -0.15, 0.2], [0.7, -0.15, 0.2], [0.6, -0.9, 0.2], [-0.6, -0.9, 0.2], 0.05)
+  for (const s of [-1, 1]) {
+    // Brow ridge, fangs, and a frill of spines swept back
+    m.quad([s * 0.5, 0.72, 0.9], [s * 0.95, 0.5, 0.75], [s * 1.15, 0.78, -0.5], [s * 0.5, 0.98, -0.4], 1.2)
+    for (const [x, z, l] of [[0.4, 1.95, 0.75], [0.52, 1.45, 0.45], [0.6, 1, 0.35]]) for (const r of [0, 1.57]) { const c = Math.cos(r) * 0.09, d = Math.sin(r) * 0.09; m.quad([s * x - c, -0.1, z - d], [s * x + c, -0.1, z + d], [s * x, -0.1 - l, z], [s * x, -0.1 - l, z], 2.4) }
+    for (let k = 0; k < 4; k++) { const a = 0.05 + k * 0.42, c = Math.cos(a) * s, d = Math.sin(a), l = 2.1 - Math.abs(k - 1.4) * 0.3; m.quad([0.7 * c, 0.55 * d, -0.5], [0.9 * c, 0.75 * d + 0.1, -0.15], [l * c, l * d, -1.5], [l * c, l * d, -1.5], 1.1); m.quad([0.8 * c, 0.65 * d, -0.4], [0.62 * Math.cos(a + 0.42) * s, 0.65 * Math.sin(a + 0.42), -0.4], [l * 0.72 * Math.cos(a + 0.2) * s, l * 0.72 * Math.sin(a + 0.2), -1.2], [l * c, l * d, -1.5], 0.5) }
+  }
+  return m.build()
+}
+/** One scaled ring of a serpent's neck, along Z. */
+export function coil(): THREE.BufferGeometry {
+  const m = new Mesh3()
+  m.lathe(0, 0, [[0.66, -0.62], [0.96, -0.5], [0.9, 0], [0.7, 0.62]], 16, 0.16)
+  return m.build().rotateX(Math.PI / 2)
+}
+/** A free column, base at the origin, ready to topple. */
+export function pillar(): Proto {
+  const k = new Kit()
+  k.column(0, 0, 0, 22, 1)
+  return k.done(22, 2, 2)
+}
+/** A breaking wave of unit height that spans the avenue and curls towards +Z. */
+export function wave(): THREE.BufferGeometry {
+  const prof = [[-7, 0], [-4.6, 0.16], [-2.8, 0.42], [-1.5, 0.72], [-0.5, 0.94], [0.5, 1], [1.35, 0.93], [1.75, 0.8], [1.5, 0.74], [0.9, 0.78], [0.3, 0.66], [0.1, 0.45], [0.35, 0.22], [1.1, 0.05], [2.4, 0]]
+  const n = 44, pos: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = []
+  prof.forEach(([z, y], j) => { for (let i = 0; i <= n; i++) {
+    const x = (i / n - 0.5) * 27, w = Math.sin(i * 0.9 + j * 0.4) * 0.16 + Math.sin(i * 0.37) * 0.3, foam = j >= 4 && j <= 9 ? 0.55 + 0.45 * Math.abs(Math.sin(i * 2.3 + j * 1.7)) : 0.1 + 0.08 * Math.abs(Math.sin(i * 1.3 + j))
+    pos.push(x, y * (1 + Math.sin(i * 0.61) * 0.05), z + w); col.push(foam * 0.8, foam * 0.97, foam); uv.push(i / 4, j / 4)
+  } })
+  for (let j = 0; j < prof.length - 1; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + n + 1; idx.push(a, b, a + 1, a + 1, b, b + 1) }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  g.setIndex(idx); g.computeVertexNormals()
+  return g
+}
