@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import type { CloakId, Engine, Hud, Power } from './engine/engine'
 import { REALMS, type God } from './engine/realms'
+import { BOONS, BOSSES, COSTS, FORGE, FORMS, UNFORGED, type Forge, type ForgeId } from './engine/rise'
 import s from './descent.module.css'
 
 const STEPS = ['Blockout', 'Cloth', 'Geometry', 'Character', 'Materials', 'Light', 'Fog', 'Rain', 'Reflections']
@@ -25,15 +26,18 @@ const POWERS: { id: Power; name: string; key: string; what: string; icon: string
   { id: 'kairos', name: 'Kairos', key: 'R', what: 'Slow time', icon: 'M6 3h12M6 21h12M7 3c0 5 4 6 5 9 1-3 5-4 5-9M7 21c0-5 4-6 5-9 1 3 5 4 5 9' },
 ]
 
-interface Save { best: number; day: string; today: number; survived: God[]; cloak: CloakId; muted: boolean }
-const BLANK: Save = { best: 0, day: '', today: 0, survived: [], cloak: 'ivory', muted: false }
+interface Save { best: number; day: string; today: number; survived: God[]; cloak: CloakId; muted: boolean
+  /** Laurels to spend at the forge, what has been bought, and the furthest form reached. */
+  bank: number; forge: Forge; form: number }
+const BLANK: Save = { best: 0, day: '', today: 0, survived: [], cloak: 'ivory', muted: false, bank: 0, forge: UNFORGED, form: 0 }
 const KEY = 'antara-descent'
-const read = (): Save => { try { return { ...BLANK, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { return BLANK } }
+const read = (): Save => { try { const v = JSON.parse(localStorage.getItem(KEY) ?? '{}'); return { ...BLANK, ...v, forge: { ...UNFORGED, ...v.forge } } } catch { return BLANK } }
 const write = (v: Save) => { try { localStorage.setItem(KEY, JSON.stringify(v)) } catch { /* private browsing: play on without saving */ } }
 const owns = (v: Save, id: CloakId) => { const c = WARDROBE.find(w => w.id === id)!; return id === 'ivory' || (c.god ? v.survived.includes(c.god) : v.survived.length === 5) }
 /** The city changes at midnight in Melbourne. */
 const day = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date())
 const n = (v: number) => v.toLocaleString('en-AU')
+const list2 = (b: string[]) => new Intl.ListFormat('en', { type: 'conjunction' }).format([...new Set(b)].map(x => BOSSES.find(d => d.id === x)!.name))
 const list = (g: God[]) => new Intl.ListFormat('en', { type: 'conjunction' }).format(g.map(x => REALMS[x].name))
 
 export default function Descent() {
@@ -46,7 +50,7 @@ export default function Descent() {
   const [stage, setStage] = useState(8)
   const [workshop, setWorkshop] = useState(false)
   const [save, setSave] = useState<Save>(BLANK)
-  const [result, setResult] = useState<{ record: boolean; won: CloakId[] } | null>(null)
+  const [result, setResult] = useState<{ record: boolean; won: CloakId[]; laurels: number } | null>(null)
   const [shared, setShared] = useState('')
   const saved = useRef<Save>(BLANK)
   const ready = load >= 1
@@ -55,9 +59,10 @@ export default function Descent() {
   /** Banks the run: best scores, and any cloak earned on the way. */
   const settle = useCallback((h: Hud) => {
     const was = saved.current, survived = [...new Set([...was.survived, ...h.visited])], d = day()
-    const now: Save = { ...was, survived, best: Math.max(was.best, h.score), day: d, today: Math.max(was.day === d ? was.today : 0, h.score) }
+    const laurels = h.laurels + 25 * h.slain.length
+    const now: Save = { ...was, survived, bank: was.bank + laurels, form: Math.max(was.form, h.form), best: Math.max(was.best, h.score), day: d, today: Math.max(was.day === d ? was.today : 0, h.score) }
     keep(now); setShared('')
-    setResult({ record: h.score > was.best, won: WARDROBE.filter(w => owns(now, w.id) && !owns(was, w.id)).map(w => w.id) })
+    setResult({ laurels, record: h.score > was.best, won: WARDROBE.filter(w => owns(now, w.id) && !owns(was, w.id)).map(w => w.id) })
   }, [keep])
 
   useEffect(() => {
@@ -96,7 +101,7 @@ export default function Descent() {
     const e = engine.current
     if (!e) return
     e.seed = new URLSearchParams(window.location.search).get('seed') ?? day()
-    e.sound.start(); e.setStage(8, false); setStage(8); setWorkshop(false); setResult(null); e.reset(); e.steer = { x: 0, y: 0 }
+    e.sound.start(); e.setStage(8, false); setStage(8); setWorkshop(false); setResult(null); e.forge = saved.current.forge; e.reset(); e.steer = { x: 0, y: 0 }
   }, [])
   const act = useCallback((id: Power = 'fire') => {
     const e = engine.current
@@ -104,11 +109,17 @@ export default function Descent() {
     if (e.phase === 'ledge') e.jump(); else e.power(id)
   }, [playing])
   const again = useCallback(() => { fly(); engine.current?.jump() }, [fly])
+  const choose = useCallback((i: number) => { engine.current?.choose(i) }, [])
+  const buy = useCallback((id: ForgeId) => {
+    const v = saved.current, had = v.forge[id], cost = COSTS[had]
+    if (cost === undefined || v.bank < cost) return
+    keep({ ...v, bank: v.bank - cost, forge: { ...v.forge, [id]: had + 1 } }); engine.current?.sound.laurel(9)
+  }, [keep])
   const wear = useCallback((id: CloakId) => { engine.current?.wear(id); keep({ ...saved.current, cloak: id }) }, [keep])
   const mute = useCallback(() => { const m = !saved.current.muted; engine.current?.sound.mute(m); keep({ ...saved.current, muted: m }) }, [keep])
   const share = async () => {
     if (!hud) return
-    const text = `I carried the fire ${n(hud.metres)} m${hud.visited.length ? ` through ${list(hud.visited)}` : ''} and scored ${n(hud.score)} in The Descent by ANTARA. Everyone flies the same city today.`
+    const text = `I carried the fire ${n(hud.metres)} m${hud.slain.length ? `, beat ${list2(hud.slain)}` : ''}${hud.visited.length ? ` through ${list(hud.visited)}` : ''} and scored ${n(hud.score)} in The Descent by ANTARA. Everyone flies the same city today.`
     const url = `${window.location.origin}/descent`
     try {
       if (navigator.share) { await navigator.share({ text, url }); return }
@@ -126,6 +137,7 @@ export default function Descent() {
     }
     const kd = (ev: KeyboardEvent) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(ev.code)) ev.preventDefault()
+      if (!ev.repeat && /^(Digit|Numpad)[123]$/.test(ev.code)) choose(Number(ev.code.slice(-1)) - 1)
       if (!ev.repeat && (ev.code === 'Space' || ev.code === 'Enter')) {
         if (engine.current?.phase === 'lost') { if (ev.target === document.body) again() } else if (!(ev.target instanceof HTMLButtonElement)) act()
       }
@@ -137,7 +149,7 @@ export default function Descent() {
     const blur = () => { down.clear(); steer() }
     window.addEventListener('keydown', kd); window.addEventListener('keyup', ku); window.addEventListener('blur', blur)
     return () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', blur) }
-  }, [playing, act, again])
+  }, [playing, act, again, choose])
 
   // Mouse steers from the centre of the screen. Touch steers from where the first finger landed.
   const origin = useRef<{ id: number; x: number; y: number; t: number; far: boolean } | null>(null)
@@ -169,6 +181,23 @@ export default function Descent() {
   }
 
   const phase = hud?.phase ?? 'ledge', realm = REALMS[hud?.realm ?? 'city']
+  const forge = (
+    <section className={s.forge} aria-label="The Forge">
+      <h3>The Forge <span>{n(save.bank)} laurels to spend</span></h3>
+      <div>
+        {(Object.keys(FORGE) as ForgeId[]).map(id => {
+          const had = save.forge[id], cost = COSTS[had]
+          return (
+            <button key={id} onClick={() => buy(id)} disabled={cost === undefined || save.bank < cost} aria-label={`${FORGE[id].name}, level ${had} of ${COSTS.length}. ${FORGE[id].what}. ${cost === undefined ? 'Complete' : `Costs ${cost} laurels`}`}>
+              <b>{FORGE[id].name}</b><span>{FORGE[id].what}</span>
+              <i>{COSTS.map((_, k) => <em key={k} data-on={k < had} />)}</i>
+              <strong>{cost === undefined ? 'Complete' : `${cost} laurels`}</strong>
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
   const wardrobe = (
     <div className={s.wardrobe} role="group" aria-label="Cloak">
       {WARDROBE.map(w => {
@@ -200,6 +229,7 @@ export default function Descent() {
               <button className={s.cta} onClick={() => { fly(); setPlaying(true) }}>Begin</button>
               <p className={s.hint}>Move the mouse, use the arrow keys, or drag a finger to steer.</p>
               {save.best > 0 && <p className={s.hint}>Your best {n(save.best)}{save.day === day() && save.today < save.best ? `, today ${n(save.today)}` : ''}</p>}
+              {(save.bank > 0 || Object.values(save.forge).some(Boolean)) && forge}
               {save.survived.length > 0 && wardrobe}
               <Link className={s.back} href="/">Back to The Edit</Link>
             </>
@@ -224,7 +254,9 @@ export default function Descent() {
               <button className={s.sound} onClick={mute}>{save.muted ? 'Sound off' : 'Sound on'}</button>
             </div>
             <div className={s.flame} data-low={hud.flame < 0.28} role="meter" aria-label="Fire" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hud.flame * 100)}><i style={{ transform: `scaleX(${hud.flame})` }} /></div>
+            <div className={s.favour} role="meter" aria-label="Favour: fills for a gift" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hud.favour * 100)}><i style={{ transform: `scaleX(${hud.favour})` }} /></div>
           </header>}
+          {phase === 'flight' && hud.form > 0 && <p className={s.form}>{FORMS[hud.form]}</p>}
 
           {phase === 'ledge' && (
             <button className={s.jump} onClick={() => act()}><b>Leap</b><span>Laurels and urns feed the fire.</span><span>Use your powers to fight back.</span></button>
@@ -236,23 +268,44 @@ export default function Descent() {
             </div>
           )}
           {phase === 'flight' && hud.boss !== null && (
-            <div className={s.boss} role="meter" aria-label="Talos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hud.boss * 100)}>
-              <b>Talos</b><i><em style={{ transform: `scaleX(${hud.boss})` }} /></i><span>Burn out his heart</span>
+            <div className={s.boss} role="meter" aria-label={hud.boss.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hud.boss.hp * 100)}>
+              <b>{hud.boss.name}</b><i><em style={{ transform: `scaleX(${hud.boss.hp})` }} /></i><span>{hud.boss.tip}</span>
             </div>
           )}
           {phase === 'flight' && (
             <div className={s.powers} role="group" aria-label="Powers">
               {POWERS.map(p => {
-                const r = hud.ready[p.id]
+                const r = hud.ready[p.id], had = hud.boons[p.id] ?? 0, name = had > 2 ? BOONS[p.id].evolved! : p.name
                 return (
-                  <button key={p.id} className={s.power} data-id={p.id} data-ready={r >= 1} data-active={hud.active[p.id]} data-hint={hud.hint === p.id} aria-label={`${p.name}: ${p.what}`}
+                  <button key={p.id} className={s.power} data-id={p.id} data-ready={r >= 1} data-active={hud.active[p.id]} data-hint={hud.hint === p.id} data-evolved={had > 2} aria-label={`${name}: ${p.what}`}
                     style={{ '--k': `${r * 360}deg` } as React.CSSProperties} onPointerDown={ev => { ev.preventDefault(); act(p.id) }} onClick={ev => { if (ev.detail === 0) act(p.id) }}>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d={p.icon} /></svg>
-                    <b>{p.name}</b><kbd>{p.key}</kbd>
+                    <b>{name}</b><kbd>{p.key}</kbd>
+                    {had > 0 && <i>{[0, 1, 2].map(k => <em key={k} data-on={k < had} />)}</i>}
                     {hud.hint === p.id && <span>{p.what}</span>}
                   </button>
                 )
               })}
+            </div>
+          )}
+
+          {phase === 'flight' && hud.offer && (
+            <div className={s.gifts} role="dialog" aria-label="Choose a gift from the gods">
+              <h2>Choose a gift</h2>
+              <div>
+                {hud.offer.map((g, i) => {
+                  const b = BOONS[g.id], evolves = b.evolved && g.level === b.levels.length
+                  return (
+                    <button key={g.id} data-evolves={Boolean(evolves)} style={{ '--fire': b.css } as React.CSSProperties} onClick={() => choose(i)}>
+                      <span>{evolves ? `${b.name} evolves` : `From ${b.giver}`}</span>
+                      <b>{evolves ? b.evolved : b.name}</b>
+                      <p>{b.levels[g.level - 1]}</p>
+                      <i>{b.levels.map((_, k) => <em key={k} data-on={k < g.level} />)}</i>
+                      <kbd>{i + 1}</kbd>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           )}
 
@@ -261,8 +314,11 @@ export default function Descent() {
               <h2 className={s.title}>{n(hud.score)}</h2>
               <p className={s.lead}>{hud.cause}, {n(hud.metres)} m from the temple.</p>
               <p className={s.hint}>{result?.record ? 'A new personal best' : `Your best is ${n(save.best)}`}</p>
-              {result && result.won.length > 0 && <p className={s.won}>{result.won.map(id => WARDROBE.find(w => w.id === id)!.name).join(' and ')} cloak earned</p>}
+              {hud.form > 0 && <p className={s.won}>You rose to {FORMS[hud.form]} and beat {list2(hud.slain)}</p>}
+              {result && result.won.length > 0 && <p className={s.won}>{result.won.map(id => WARDROBE.find(w => w.id === id)!.name).join(' and ')} {result.won.length > 1 ? 'cloaks' : 'cloak'} earned</p>}
               <button className={s.cta} onClick={again} autoFocus>Fly again</button>
+              {result && <p className={s.hint}>{n(result.laurels)} laurels earned this run</p>}
+              {forge}
               <div className={s.links}>
                 <button className={s.back} onClick={share}>Share your flight</button>
                 <Link className={s.back} href="/">Play The Edit for 30% off</Link>

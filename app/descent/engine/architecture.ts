@@ -376,6 +376,34 @@ export function harpyWing(side: 1 | -1): THREE.BufferGeometry {
   }
   return m.build()
 }
+/** A serpent's head looking along +Z, jaws apart. */
+export function serpent(): THREE.BufferGeometry {
+  const m = new Mesh3()
+  // Cross-sections from the neck to the snout: z, half width, top, bottom
+  const skull: [number, number, number, number][] = [[-1.1, 0.62, 0.55, -0.55], [-0.5, 0.95, 0.72, -0.4], [0.1, 1.02, 0.78, -0.22], [0.6, 0.78, 0.58, -0.12], [1.3, 0.56, 0.34, -0.1], [2, 0.5, 0.3, -0.12], [2.4, 0.3, 0.1, -0.16]]
+  const jaw: [number, number, number, number][] = [[-0.5, 0.8, -0.3, -0.85], [0.3, 0.74, -0.55, -1.15], [1.1, 0.5, -0.92, -1.35], [1.8, 0.36, -1.2, -1.5], [2.05, 0.15, -1.32, -1.46]]
+  const shell = (rows: [number, number, number, number][], sh: number) => {
+    const n = 12, ring = ([z, w, hi, lo]: [number, number, number, number]) => Array.from({ length: n + 1 }, (_, i): V => { const a = i / n * Math.PI * 2, s = Math.sin(a); return [Math.cos(a) * w, (hi + lo) / 2 + Math.sign(s) * Math.pow(Math.abs(s), 0.75) * (hi - lo) / 2, z] })
+    for (let k = 0; k < rows.length - 1; k++) { const a = ring(rows[k]), b = ring(rows[k + 1]); for (let i = 0; i < n; i++) m.quad(a[i], a[i + 1], b[i + 1], b[i], sh * (i % 2 ? 1 : 0.8)) }
+    const end = ring(rows[rows.length - 1]); for (let i = 0; i < n / 2; i++) m.quad(end[i], end[i + 1], end[n - i - 1], end[n - i], sh * 0.8)
+  }
+  shell(skull, 1); shell(jaw, 0.75)
+  // Dark throat between the jaws
+  m.quad([-0.7, -0.15, 0.2], [0.7, -0.15, 0.2], [0.6, -0.9, 0.2], [-0.6, -0.9, 0.2], 0.05)
+  for (const s of [-1, 1]) {
+    // Brow ridge, fangs, and a frill of spines swept back
+    m.quad([s * 0.5, 0.72, 0.9], [s * 0.95, 0.5, 0.75], [s * 1.15, 0.78, -0.5], [s * 0.5, 0.98, -0.4], 1.2)
+    for (const [x, z, l] of [[0.4, 1.95, 0.75], [0.52, 1.45, 0.45], [0.6, 1, 0.35]]) for (const r of [0, 1.57]) { const c = Math.cos(r) * 0.09, d = Math.sin(r) * 0.09; m.quad([s * x - c, -0.1, z - d], [s * x + c, -0.1, z + d], [s * x, -0.1 - l, z], [s * x, -0.1 - l, z], 2.4) }
+    for (let k = 0; k < 4; k++) { const a = 0.05 + k * 0.42, c = Math.cos(a) * s, d = Math.sin(a), l = 2.1 - Math.abs(k - 1.4) * 0.3; m.quad([0.7 * c, 0.55 * d, -0.5], [0.9 * c, 0.75 * d + 0.1, -0.15], [l * c, l * d, -1.5], [l * c, l * d, -1.5], 1.1); m.quad([0.8 * c, 0.65 * d, -0.4], [0.62 * Math.cos(a + 0.42) * s, 0.65 * Math.sin(a + 0.42), -0.4], [l * 0.72 * Math.cos(a + 0.2) * s, l * 0.72 * Math.sin(a + 0.2), -1.2], [l * c, l * d, -1.5], 0.5) }
+  }
+  return m.build()
+}
+/** One scaled ring of a serpent's neck, along Z. */
+export function coil(): THREE.BufferGeometry {
+  const m = new Mesh3()
+  m.lathe(0, 0, [[0.66, -0.62], [0.96, -0.5], [0.9, 0], [0.7, 0.62]], 16, 0.16)
+  return m.build().rotateX(Math.PI / 2)
+}
 /** A free column, base at the origin, ready to topple. */
 export function pillar(): Proto {
   const k = new Kit()

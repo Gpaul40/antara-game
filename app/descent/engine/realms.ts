@@ -25,7 +25,7 @@ export const REALMS: Record<RealmId, Realm> = {
 export const GODS = ['zeus', 'poseidon', 'hades', 'hermes', 'kronos'] as const satisfies readonly RealmId[]
 export type God = (typeof GODS)[number]
 
-export type Kind = 'arch' | 'aqueduct' | 'doors' | 'bolt' | 'wave' | 'soul' | 'column' | 'titan' | 'harpy' | 'urn' | 'beacon' | 'rock' | 'talos'
+export type Kind = 'arch' | 'aqueduct' | 'doors' | 'bolt' | 'wave' | 'soul' | 'column' | 'titan' | 'harpy' | 'urn' | 'beacon' | 'rock' | 'talos' | 'hydra' | 'gorgon' | 'king'
 /** `x`, `a` and `b` mean different things to each kind: see `gap`. */
 export interface Hazard { kind: Kind; z: number; x: number; a: number; b: number; gone: boolean; hit: boolean; near: number; woke: boolean; offer?: God[]
   /** For anything that flies: height, sideways speeds, and hits left to take. */
@@ -39,7 +39,7 @@ export const PITCH = 22
 export const DOORS = [-5.4, 0, 5.4]
 const LANES = [-5.6, 0, 5.6], LEG = 18
 /** Half the depth of each hazard along the avenue. */
-export const DEPTH: Record<Kind, number> = { arch: 2.6, aqueduct: 1.3, doors: 1.4, bolt: 0.5, wave: 1, soul: 0.7, column: 0.9, titan: 1.6, harpy: 0.9, urn: 1, beacon: 1, rock: 1, talos: 1.8 }
+export const DEPTH: Record<Kind, number> = { arch: 2.6, aqueduct: 1.3, doors: 1.4, bolt: 0.5, wave: 1, soul: 0.7, column: 0.9, titan: 1.6, harpy: 0.9, urn: 1, beacon: 1, rock: 1, talos: 1.8, hydra: 1, gorgon: 1.8, king: 2 }
 
 export function rng(seed: string): () => number {
   let h = 2166136261
@@ -53,7 +53,7 @@ const box = (x: number, y: number, x0: number, x1: number, y0: number, y1: numbe
 }
 export const soulAt = (h: Hazard, t: number): [number, number] => [h.x + Math.sin(t * 0.9 + h.b) * 2.2, h.a + Math.sin(t * 1.7 + h.b * 2) * 0.6]
 /** What the player's fire can break, and what it takes. */
-export const BREAKS: Partial<Record<Kind, number>> = { harpy: 1, soul: 1, urn: 1, beacon: 1, rock: 1, column: 2, titan: 4, talos: 8 }
+export const BREAKS: Partial<Record<Kind, number>> = { harpy: 1, soul: 1, urn: 1, beacon: 1, rock: 1, column: 2, titan: 4, talos: 8, hydra: 8, gorgon: 8, king: 8 }
 /** How far a falling column has tipped, from upright (0) to its resting angle. */
 export const tip = (h: Hazard, dist: number) => h.a * Math.pow(Math.min(1, Math.max(0, (82 - dist) / 52)), 2.2)
 
@@ -70,7 +70,7 @@ export function gap(h: Hazard, x: number, y: number, t: number, dist: number): n
     case 'rock': return Math.hypot(x - h.x, y - h.y) - 1.2
     case 'urn': return Math.hypot(x - h.x, y - h.y) - 1.5
     case 'beacon': return 99
-    case 'talos':
+    case 'talos': case 'hydra': case 'gorgon': case 'king': return 99
     case 'titan': return box(x, y, h.x - 3, h.x + 3, -1, 40)
     case 'column': {
       const an = tip(h, dist), dx = Math.sin(an) * -h.x, dy = Math.cos(an), bx = h.x * 11
@@ -80,29 +80,29 @@ export function gap(h: Hazard, x: number, y: number, t: number, dist: number): n
   }
 }
 
-/** Talos, the bronze giant, guards every fourth leg. */
-export const isBoss = (depth: number) => depth > 0 && depth % 4 === 3
+/** Every third leg is a battle. Its avenue grows until the boss falls, and only then do doors appear. */
+export const isBoss = (depth: number) => depth % 3 === 2
 
-/** Lays out one leg of the city, from a crossroads to the next. The same seed always gives the same leg. */
-export function plan(seed: string, start: number, realm: RealmId, depth: number): Leg {
-  const r = rng(`${seed}/${depth}/${realm}`), end = start - PITCH * LEG
+/** Lays out one leg of the city, from a crossroads to the next. The same seed always gives the same leg.
+ *  An `arena` is open road with no doors, and a `gate` is the short run to the doors after a battle. */
+export function plan(seed: string, start: number, realm: RealmId, depth: number, part: 'leg' | 'arena' | 'gate' = 'leg', k = 0): Leg {
+  const r = rng(`${seed}/${depth}/${realm}${part === 'leg' ? '' : part + k}`), len = part === 'leg' ? LEG : part === 'arena' ? 12 : 7, end = start - PITCH * len
   const hazards: Hazard[] = [], path: Point[] = [], laurels: Laurel[] = []
   const add = (kind: Kind, z: number, x = 0, a = 0, b = 0) => { const h: Hazard = { kind, z, x, a, b, gone: false, hit: false, near: 99, woke: false, y: 0, vx: 0, vy: 0, hp: BREAKS[kind] ?? 0 }; hazards.push(h); return h }
   const flying = (kind: 'harpy' | 'urn', z: number, x: number, y: number) => { const h = add(kind, z, x, 0, r() * 6.28); h.y = y; return h }
   const slot = (n: number) => start - PITCH * n
   const arch = (n: number) => { const x = r() * 5 - 2.5; add('arch', slot(n)); path.push([slot(n), x, 5 + r() * 5]) }
   const aqueduct = (n: number, over = r() > 0.6) => { add('aqueduct', slot(n)); path.push([slot(n), over ? r() * 9 - 4.5 : [-7.6, 0, 7.6][Math.floor(r() * 3)] * 0.94, over ? 14 : 4.4]) }
-  const hard = Math.min(1, depth / 5), boss = isBoss(depth)
+  const hard = Math.min(1, depth / 5), boss = part !== 'leg'
   let step = 25
 
-  if (realm === 'city') {
+  if (part === 'gate') {
+    // Nothing but laurels: a breath after the battle
+  } else if (part === 'arena') {
+    for (let n = 1, s = k % 2 ? 1 : -1; n < len; n += 2, s = -s) { const x = s * (2 + r() * 4), y = 4 + r() * 8; path.push([slot(n), x, y]); flying('urn', slot(n + 1), s * (1.5 + r() * 4), 4 + r() * 8) }
+  } else if (realm === 'city') {
     path.push([slot(6), 4, 9]); aqueduct(9, false); path.push([slot(11), -4.5, 10]); arch(13)
     flying('urn', slot(7) + 6, 1, 8); flying('harpy', slot(12), 3, 9); flying('harpy', slot(15), -4, 8)
-  } else if (boss) {
-    // An open avenue: only Talos, and the urns that feed the fire you throw at him
-    for (let n = 2, s = 1; n < 15; n += 2, s = -s) { const x = s * (2 + r() * 4), y = 4 + r() * 8; path.push([slot(n), x, y]); flying('urn', slot(n + 1), -s * (2 + r() * 4), 4 + r() * 8) }
-    const t = add('talos', slot(5)); t.hp = 5 + Math.min(8, Math.floor(depth / 3)); const s = r() > 0.5 ? 6 : -6
-    path.push([end + 122, s, 7], [end + 94, s, 7])
   } else if (realm === 'zeus') {
     let lane = Math.floor(r() * 3)
     const every = 40 - 14 * hard
@@ -156,13 +156,14 @@ export function plan(seed: string, start: number, realm: RealmId, depth: number)
     for (const n of [5, 11]) flying('urn', slot(n + r() * 3), r() * 11 - 5.5, 4 + r() * 8)
     for (let k = 0, s = r() > 0.5 ? 1 : -1; k < 3; k++, s = -s) add('beacon', slot(3 + k * 4) - PITCH / 2 - 5, s * 7.7)
   }
-  path.push([end + 48, 0, 5], [end - 8, 0, 5])
+  if (part !== 'arena') path.push([end + 48, 0, 5], [end - 8, 0, 5])
   path.sort((p, q) => q[0] - p[0])
   hazards.sort((p, q) => q.z - p.z)
   for (const p of path) if (p[2] > 15 && p[0] < -110) p[2] = 15
-  const first = realm === 'city' ? 95 : 34
-  for (let z = start - first; z > end + 40; z -= step) { const [x, y] = along(path, z); laurels.push({ z, x, y, hit: false, missed: false, pop: 0 }) }
+  const first = part === 'arena' ? 12 : realm === 'city' ? 95 : 34
+  for (let z = start - first; z > end + (part === 'arena' ? 0 : 40); z -= step) { const [x, y] = along(path, z); laurels.push({ z, x, y, hit: false, missed: false, pop: 0 }) }
 
+  if (part === 'arena') return { hazards, laurels, path, end }
   const pool = GODS.filter(g => g !== realm), offer: God[] = []
   while (offer.length < 3) offer.push(pool.splice(Math.floor(r() * pool.length), 1)[0])
   add('doors', end).offer = offer

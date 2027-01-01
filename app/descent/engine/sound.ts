@@ -79,6 +79,10 @@ export class Sound {
   smash(big: boolean) { if (this.c) { this.drum(this.c.currentTime, big ? 46 : 110, big ? 0.8 : 0.4, big ? 0.6 : 0.2); this.hiss(this.c.currentTime, big ? 0.7 : 0.22, 0.35, 'highpass', 3800, 900); this.string(this.root + (big ? 7 : 12), 0.3) } }
   aegis() { if (this.c) [0, 7, 14].forEach((s, i) => this.string(s + this.root, 0.35, i * 0.03)) }
   dash() { if (this.c) this.hiss(this.c.currentTime, 0.7, 0.5, 'bandpass', 300, 2800) }
+  gift() { if (this.c) [0, 7, 12, 16, 19, 24].forEach((s, i) => this.string(s + this.root, 0.42, i * 0.07)) }
+  evolve() { if (this.c) { const t = this.c.currentTime; this.hiss(t, 1.8, 0.45, 'bandpass', 180, 5200); this.drum(t, 36, 1, 1.3); [0, 7, 12, 19, 24, 28, 31].forEach((s, i) => this.string(s + this.root, 0.4, 0.1 + i * 0.09)) } }
+  roar() { if (this.c) { const t = this.c.currentTime; this.hiss(t, 1.5, 0.6, 'lowpass', 1100, 70); this.drum(t, 30, 1, 1.4); [-12, -11, -6].forEach(s => this.string(s + this.root, 0.5)) } }
+  aim() { if (this.c) this.hiss(this.c.currentTime, 0.9, 0.2, 'bandpass', 700, 4200) }
   denied() { if (this.c) this.drum(this.c.currentTime, 120, 0.12, 0.08) }
   hit() { if (this.c) { this.drum(this.c.currentTime, 42, 1, 0.7); this.hiss(this.c.currentTime, 0.4, 0.5, 'lowpass', 1800, 120) } }
   thunder() { if (this.c) { this.hiss(this.c.currentTime, 0.12, 0.35, 'highpass', 3000, 900); this.hiss(this.c.currentTime + 0.03, 1.5, 0.45, 'lowpass', 700, 60) } }

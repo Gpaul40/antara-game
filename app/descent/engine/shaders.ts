@@ -196,6 +196,13 @@ export const aegisMaterial = () => new THREE.ShaderMaterial({
     gl_FragColor = vec4(vec3(1.0, 0.78, 0.36) * (f * 1.5 + ring) * uAmt * (0.9 + 0.1 * sin(uTime * 14.0)), 1.0); }`,
 })
 
+/** A wall of light with a soft edge: a gorgon's gaze, or the sweep of a scythe. */
+export const gazeMaterial = () => new THREE.ShaderMaterial({
+  uniforms: { uTime: U.uTime }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  vertexShader: `varying vec3 vP, vC; void main(){ vP = position; vC = instanceColor; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform float uTime; varying vec3 vP, vC; void main(){ float n = 0.72 + 0.28 * sin(vP.z * 60.0 + uTime * 30.0) * sin(vP.y * 9.0 + vP.x * 9.0 - uTime * 9.0); float rim = 1.0 + 7.0 * step(vC.r, vC.g) * smoothstep(0.485, 0.5, abs(vP.y)) * step(0.45, abs(vP.y)); gl_FragColor = vec4(vC * n * rim * smoothstep(-0.5, -0.4, vP.z) * smoothstep(0.42, 0.12, vP.z), 1.0); }`,
+})
+
 const FS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`
 const pass = (frag: string, uniforms: Record<string, THREE.IUniform>) => new THREE.ShaderMaterial({ vertexShader: FS, fragmentShader: 'varying vec2 vUv;\n' + frag, uniforms, depthTest: false, depthWrite: false })
 
