@@ -1,9 +1,10 @@
 import * as THREE from 'three'
-import { bannerTexture, cloakTextures, hash, markTexture, roadTextures, signTexture, stoneTextures } from './textures'
+import { bannerTexture, cloakTextures, hash, letterTexture, markTexture, roadTextures, signTexture, stoneTextures } from './textures'
 import * as A from './architecture'
 import { bodyGeometry, Cloak, Figure, statueGeometry } from './figure'
-import { along, BREAKS, DEPTH, DOORS, gap, GODS, isBoss, PITCH, plan, REALMS, soulAt, tip, type God, type Hazard, type Kind, type Laurel, type Point, type RealmId } from './realms'
+import { along, BREAKS, DEPTH, DOORS, gap, GODS, isBoss, PITCH, plan, REALMS, rng, soulAt, tip, type God, type Hazard, type Kind, type Laurel, type Point, type RealmId } from './realms'
 import { BOON_IDS, BOONS, BOSSES, FORMS, isFoe, UNFORGED, type BoonId, type BossId, type Forge } from './rise'
+import { NONE, open, progress, RELICS, WORD, type LabourId, type Quest, type RelicId, type Tally } from './quest'
 import { aegisMaterial, beamMaterial, boltMaterial, flameMaterial, gazeMaterial, lampLit, portalMaterial, Post, rainMaterial, skyMaterial, soulMaterial, U, windowMaterial } from './shaders'
 import { Sound } from './sound'
 
@@ -44,11 +45,19 @@ export interface Hud {
   doors: God[] | null
   cause: string
   toast: { id: number; text: string; big: boolean }
+  /** A quieter line, for labours, letters and records. */
+  notice: { id: number; text: string }
+  /** What this flight has done towards the labours. */
+  tally: Tally
+  /** Letters of ANTARA found today, relics found in this flight, and laurels won from jars. */
+  letters: number; found: RelicId[]; bonus: number
+  /** Metres ahead of the ghost, or behind it if negative. */
+  lead: number | null
 }
 
 export const CLOAKS = {
   ivory: ['#e9e0cf', '#c4933f', '#6e4a14'], storm: ['#16274a', '#cfd8e6', '#cfd8e6'], tide: ['#0f5257', '#d9c48a', '#d9c48a'], emerald: ['#0d4a30', '#d3a552', '#d3a552'],
-  dawn: ['#d9a08e', '#a5702a', '#6b3a22'], ember: ['#5c1014', '#d79a4a', '#d79a4a'], olympian: ['#c8973d', '#4a2c08', '#2d1a04'],
+  dawn: ['#d9a08e', '#a5702a', '#6b3a22'], ember: ['#5c1014', '#d79a4a', '#d79a4a'], lion: ['#a8743a', '#3a1f0c', '#2a1508'], night: ['#0c0d16', '#e4c27a', '#e4c27a'], olympian: ['#c8973d', '#4a2c08', '#2d1a04'],
 } as const
 export type CloakId = keyof typeof CLOAKS
 
@@ -100,6 +109,13 @@ export class Engine {
   private shots: { p: THREE.Vector3; t: Hazard | null; life: number; dmg: number }[] = []; private fallen = 0
   /** What the player has bought between runs. */
   forge: Forge = { ...UNFORGED }
+  /** Set by the page before each flight: labours under way, relics owned, letters already found today, a score to pass, and a past flight to race. */
+  quests: Quest[] = []; relics: RelicId[] = []; letters = 0; goal: { score: number; text: string } | null = null; ghost: number[] = []
+  /** This flight, as x, y and z in tenths of a metre, twice a second. */
+  trail: number[] = []
+  onBuzz: (pattern: number | number[]) => void = () => {}
+  private prizes: { jar: boolean; z: number; x: number; y: number; done: boolean }[] = []
+  private tally: Tally = { ...NONE }; private told = new Set<LabourId>(); private found: RelicId[] = []; private bonus = 0; private notice = { id: 0, text: '' }; private freeze = 0
   private battle: { def: (typeof BOSSES)[number]; foes: Hazard[]; max: number; wait: number; rage: boolean; n: number; road: number; round: number } | null = null
   private gazes: { x: number; y: number; flat: boolean; t: number; hit: boolean }[] = []
   private boons: Partial<Record<BoonId, number>> = {}; private offer: Hud['offer'] = null; private xp = 0; private level = 0; private gifts = 0; private giftWait = 0
@@ -161,6 +177,7 @@ export class Engine {
     this.instanced('gorgon', statue, lampLit(new THREE.MeshStandardMaterial({ color: 0x6f9a80, metalness: 0.25, roughness: 0.5, vertexColors: true, emissive: 0x06160c, envMapIntensity: 1.5 })), this.clay, 1)
     this.instanced('king', statue, lampLit(new THREE.MeshStandardMaterial({ color: 0x2b2430, metalness: 0.9, roughness: 0.3, vertexColors: true, emissive: 0x2a0503, envMapIntensity: 2.4 })), this.clay, 1)
     this.effect('soul', statue, soulMaterial(), CAP.soul)
+    const pale = soulMaterial(); pale.uniforms.uFire = { value: new THREE.Vector3(0.95, 0.85, 0.62) }; this.effect('ghost', statue, pale, 1)
     const body = bodyGeometry(lowTex ? 0.022 : 0.0165); await rest(0.92)
     this.figure = new Figure(body, this.mats.body, this.mats.fgold, this.blockDark)
     this.swaps.push({ m: this.figure.skin, full: this.mats.body, clay: this.clayDark })
@@ -204,6 +221,11 @@ export class Engine {
     this.hazards = [...this.hazards.filter(h => h.z < back), ...leg.hazards]
     this.laurels = [...this.laurels.filter(l => l.z < back), ...leg.laurels]
     this.path = [...this.path.filter(p => p[0] < back + 60), ...leg.path]
+    const r = rng(`${this.seed}/${this.depth}/${realm}/prize`), P = this.pos.z + 20, prize = (jar: boolean, at: number) => { const [x, y] = along(leg.path, at); this.prizes.push({ jar, z: at, x, y, done: false }) }
+    this.prizes = this.prizes.filter(o => o.z < P && !o.done)
+    if (part === 'leg' && this.letters < WORD.length) prize(false, z - PITCH * (this.depth ? 5 + r() * 8 : 10.4))
+    // Every fallen boss leaves a jar, and now and then one waits along the way
+    if (part === 'gate' || (part === 'leg' && this.depth > 0 && r() < 0.3)) prize(true, z - PITCH * (part === 'gate' ? 4 : 3 + r() * 11))
     this.doorZ = leg.end
     this.gates = new Set(this.hazards.filter(h => h.kind === 'arch' || h.kind === 'aqueduct' || h.kind === 'doors' || (h.kind === 'titan' && !h.gone)).map(h => h.z)); this.slot0 = NaN
   }
@@ -251,6 +273,8 @@ export class Engine {
     this.instanced('banner', new THREE.PlaneGeometry(1.9, 7.6, 1, 1), this.mats.banner, this.clayCloak, 2 * SLOTS)
     const arch = A.archGate(), aq = A.aqueduct(), cross = A.crossroads(), pillar = A.pillar()
     for (const [n, p] of [['arch', arch], ['aqueduct', aq], ['doors', cross], ['column', pillar]] as const) { this.instanced(n + 'S', p.stone, this.mats.stone, this.clay, CAP[n]); this.instanced(n + 'G', p.gold, this.mats.gold, this.clay, CAP[n]) }
+    this.instanced('jar', A.urn().gold, lampLit(new THREE.MeshStandardMaterial({ color: 0x8e2f52, metalness: 0.75, roughness: 0.28, vertexColors: true, side: THREE.DoubleSide, emissive: 0xff2a6a, emissiveIntensity: 0.07, envMapIntensity: 2 })), this.clay, 4)
+    for (const c of new Set(WORD)) this.effect('letter' + c, new THREE.PlaneGeometry(3.4, 3.4), new THREE.MeshBasicMaterial({ map: letterTexture(c), color: new THREE.Color(3.4, 2.5, 1.2), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), 2)
     const urn = A.urn(), lamp2 = A.lampPost()
     this.instanced('urn', urn.gold, this.mats.gold, this.clay, CAP.urn)
     this.instanced('beaconS', lamp2.stone, this.mats.stone, this.clay, CAP.beacon); this.instanced('beaconG', lamp2.gold, this.mats.gold, this.clay, CAP.beacon)
@@ -351,6 +375,7 @@ export class Engine {
     this.realm = 'city'; this.depth = 0; this.visited = []; this.doorZ = 0; this.flame = 1; this.score = this.chain = this.got = this.charge = this.still = 0; this.cause = ''
     this.cast = this.shield = this.shieldWait = this.rush = this.rushWait = this.fallen = 0; this.shots = []; this.hint = null
     this.battle = null; this.gazes = []; this.boons = {}; this.offer = null; this.xp = this.level = this.gifts = this.giftWait = this.form = this.ascend = this.arrow = 0; this.slain = []; this.risen = false
+    this.prizes = []; this.tally = { ...NONE }; this.told.clear(); this.found = []; this.bonus = this.freeze = 0; this.trail = []; this.passed = false; this.notice = { id: this.notice.id, text: '' }
     this.hazards = []; this.laurels = []; this.path = [[30, 0, LEDGE + 1.2], [-6, 0, LEDGE + 1.2]]; this.dustP = []
     U.uWave.value = 1e4
     this.extend('city'); this.air(1); this.sound.realm('city'); this.emit()
@@ -421,7 +446,7 @@ export class Engine {
     if (!g) return
     this.boons = { ...this.boons, [g.id]: g.level }; this.offer = null; this.giftWait = 1.6; this.stillAmt = 1; this.safe = Math.max(this.safe, 1)
     const b = BOONS[g.id], evolved = b.evolved && g.level === b.levels.length
-    if (evolved) { this.sound.evolve(); this.flash.set(0.5, 0.3, 0.1); U.uWave.value = this.pos.z; this.say(b.evolved!, true) } else { this.sound.laurel(9); this.say(b.name) }
+    if (evolved) { this.count('evolve'); this.sound.evolve(); this.flash.set(0.5, 0.3, 0.1); U.uWave.value = this.pos.z; this.say(b.evolved!, true) } else { this.sound.laurel(9); this.say(b.name) }
   }
 
   /** The thing ahead that thrown fire will seek: threats first, then whatever is nearest. */
@@ -448,6 +473,7 @@ export class Engine {
     if (h.hp > 0) { this.earn(25); if (isFoe(h.kind)) { this.feed(0.003); this.flash.set(0.06, 0.03, 0.01); this.wound() } this.emit(); return }
     h.gone = true; this.chain++; if (h.kind !== 'rock') this.please(h.kind === 'urn' ? 1 : 2)
     if (isFoe(h.kind)) { h.woke = this.strength > 0; this.shake = 0.8; this.feed(0.08); this.wound(); return }
+    if (h.kind === 'harpy' || h.kind === 'urn' || h.kind === 'beacon') this.count(h.kind)
     if (h.kind === 'harpy') { this.feed(0.045); this.say(`Harpy +${this.earn(150)}`) }
     else if (h.kind === 'urn') { this.feed(0.16); this.say('Ambrosia') }
     else if (h.kind === 'beacon') { h.woke = true; this.stir(0.3); this.feed(0.06); U.uWave.value = this.pos.z; this.say(`Beacon lit +${this.earn(200)}`) }
@@ -490,7 +516,7 @@ export class Engine {
     }
     if (this.strength > 0) { this.emit(); return }
     const cut = Math.floor((this.pos.z - 80) / PITCH) * PITCH, keep = <T extends { z: number }>(v: T[]) => v.filter(h => h.z > cut)
-    this.battle = null; this.gazes = []; this.fallen = 0.001; this.slain = [...this.slain, b.def.id]
+    this.battle = null; this.gazes = []; this.fallen = 0.001; this.slain = [...this.slain, b.def.id]; this.count('boss'); this.freeze = 0.2; this.onBuzz([70, 40, 160])
     this.hazards = [...keep(this.hazards.filter(h => !isFoe(h.kind) && h.kind !== 'rock')), ...b.foes.filter(f => !f.woke)]; this.laurels = keep(this.laurels); this.path = this.path.filter(p => p[0] > cut)
     this.doorZ = cut; this.extend(this.realm, 'gate')
     this.feed(0.5); this.charge = 1; this.shake = 1; this.flash.set(0.5, 0.25, 0.08); this.sound.fall(); this.chain += 10; this.earn(2000 + 1000 * this.slain.length)
@@ -584,7 +610,7 @@ export class Engine {
   private emit() {
     const d = this.pos.z - this.doorZ, h = this.hazards.find(v => v.kind === 'doors' && !v.gone)
     this.onHud({ phase: this.phase, score: Math.round(this.score), metres: Math.max(0, Math.round(-this.pos.z)), laurels: this.got, mult: this.mult, flame: this.flame, ready: { fire: this.flame < 0.08 ? 0 : 1 - Math.max(0, this.cast) / 0.26, aegis: this.shield > 0 ? this.shield / this.shieldFor : 1 - Math.min(1, this.shieldWait / this.shieldRest), dash: this.rush > 0 ? this.rush / this.rushFor : 1 - Math.min(1, this.rushWait / this.rushRest), kairos: this.still > 0 ? Math.min(1, this.still / this.stillFor) : this.charge },
-      active: { fire: false, aegis: this.shield > 0, dash: this.rush > 0, kairos: this.still > 0 }, hint: this.hint, boss: this.battle ? { id: this.battle.def.id, name: this.battle.def.name, tip: this.battle.def.tip, hp: this.strength / this.battle.max } : null, offer: this.offer, boons: this.boons, favour: Math.min(1, this.xp / this.need), form: this.form, slain: this.slain, realm: this.realm, visited: this.visited, doors: this.phase === 'flight' && d < 190 && d > 6 ? h?.offer ?? null : null, cause: this.cause, toast: this.toast })
+      active: { fire: false, aegis: this.shield > 0, dash: this.rush > 0, kairos: this.still > 0 }, hint: this.hint, boss: this.battle ? { id: this.battle.def.id, name: this.battle.def.name, tip: this.battle.def.tip, hp: this.strength / this.battle.max } : null, offer: this.offer, boons: this.boons, favour: Math.min(1, this.xp / this.need), form: this.form, slain: this.slain, realm: this.realm, visited: this.visited, doors: this.phase === 'flight' && d < 190 && d > 6 ? h?.offer ?? null : null, cause: this.cause, toast: this.toast, notice: this.notice, tally: { ...this.tally }, letters: this.letters, found: this.found, bonus: this.bonus, lead: this.lead })
   }
 
   private burst(x: number, y: number, z: number, n: number) {
@@ -595,6 +621,7 @@ export class Engine {
   update(dt: number) {
     // While the gods wait for an answer, only the flames move
     if (this.offer) { this.time += dt * 0.02; return }
+    if (this.freeze > 0) { this.freeze -= dt; dt *= 0.1 }
     // Kairos slows the world but not the hand that steers
     const w = dt * (1 - 0.6 * this.stillAmt)
     this.time += w; this.phaseT += dt
@@ -626,7 +653,7 @@ export class Engine {
       if (P.y < 2) { P.y = 2; V.y = Math.max(0, V.y) } else if (P.y > top && P.z < -110) { P.y = Math.max(top, P.y - dt * 16); V.y = Math.min(0, V.y) }
       this.spread += (1 - this.spread) * Math.min(1, dt * 3.2)
       this.score += (z0 - P.z) * R.worth
-      this.gather(); this.meet(z0, w); this.fight(w); this.flyShots(w); this.teach(); this.grow(dt)
+      this.gather(); this.collect(); this.meet(z0, w); this.fight(w); this.flyShots(w); this.teach(); this.grow(dt); this.chase()
       this.flame = Math.max(0, this.flame - w * Math.min(0.34, 0.034 + this.depth * 0.0115 + Math.max(0, this.depth - 8) * 0.012) * R.drain * launch * (1 - this.has('hearth') * 0.12) * (1 - this.forge.ember * 0.05))
       if (this.flame <= 0 && this.has('feather') && !this.risen) {
         this.risen = true; this.flame = 0.7; this.safe = 2.5; this.shield = 2.5; this.cause = ''; this.flash.set(0.9, 0.5, 0.15); this.sound.evolve(); U.uWave.value = P.z; this.say('Risen from the ashes', true)
@@ -674,13 +701,54 @@ export class Engine {
     while (this.embers > 1) { this.embers--; const k = this.time * 97 + this.embers * 13; this.dustP.push({ p: hand.clone(), v: new THREE.Vector3((hash(k) - 0.5) * 3, hash(k + 1) * 3, this.vel.z * 0.55), life: 0.32 * hash(k + 2) + 0.12, r: k }) }
   }
 
+  private count(id: LabourId, n = 1) { this.tally[id] += n; this.check() }
+  private tell(text: string) { this.notice = { id: this.notice.id + 1, text }; this.sound.aegis(); this.onBuzz(20); this.emit() }
+  /** Announces each labour the moment it is finished. */
+  private check() {
+    for (const q of this.quests) if (!this.told.has(q.id) && progress(q, this.tally) >= q.need) { this.told.add(q.id); this.tell(`Labour done: ${q.text}. +${q.pay} laurels`) }
+  }
+  /** Keeps the record of this flight, and watches for the moment it passes an old one. */
+  private chase() {
+    const t = this.tally, n = Math.floor(this.phaseT * 2)
+    t.metres = Math.max(0, Math.round(-this.pos.z)); t.chain = Math.max(t.chain, this.mult); this.check()
+    while (this.trail.length <= n * 3 && this.trail.length < 3600) this.trail.push(...this.pos.toArray().map(v => Math.round(v * 10)))
+    if (this.goal && this.score > this.goal.score) { this.tell(this.goal.text); this.goal = null }
+    if (this.ghost.length && this.lead === null && !this.passed) { this.passed = true; if (-this.pos.z * 10 > -this.ghost[this.ghost.length - 1]) this.tell('You outflew your ghost') }
+  }
+  private passed = false
+  /** Where the ghost is now, while it still flies. */
+  private shade(): [number, number, number] | null {
+    const g = this.ghost, t = this.phaseT * 2, i = Math.floor(t) * 3, k = t % 1
+    return this.phase !== 'flight' || i + 5 >= g.length ? null : [0, 1, 2].map(a => (g[i + a] + (g[i + 3 + a] - g[i + a]) * k) / 10) as [number, number, number]
+  }
+  private get lead() { const g = this.shade(); return g ? Math.round(g[2] - this.pos.z) : null }
+  /** Letters and jars are taken by flying through them. */
+  private collect() {
+    const P = this.pos
+    for (const o of this.prizes) {
+      if (o.done || P.z > o.z) continue
+      o.done = true
+      if (Math.hypot(P.x - o.x, P.y - o.y) > 2.9 + (this.still > 0 ? 3 : 0)) continue
+      this.burst(o.x, o.y, o.z, 40); U.uWave.value = P.z
+      if (!o.jar) { this.letters++; this.tell(this.letters === WORD.length ? 'You found all six letters' : `Letter ${WORD[this.letters - 1]} found, ${WORD.length - this.letters} to go`); continue }
+      const p = open([...this.relics, ...this.found]); this.sound.gift(); this.flash.set(0.35, 0.1, 0.2)
+      if (p.kind === 'hope') { this.feed(1); this.charge = 1; this.shieldWait = this.rushWait = 0; this.say('Hope', true) }
+      else {
+        this.bonus += p.laurels
+        if (p.kind === 'laurels') this.say(p.hoard ? `The hoard of Croesus +${p.laurels}` : `+${p.laurels} laurels`, false)
+        else { const name = RELICS.find(x => x.id === p.id)!.name; if (!p.again) { this.found.push(p.id); this.sound.evolve() } this.say(p.again ? `${name} again, +${p.laurels} laurels` : name) }
+      }
+      this.count('jar')
+    }
+  }
+
   private gather() {
     const P = this.pos, reach = this.still > 0 ? 7 : [2.4, 3.6, 5, 7.5][this.has('midas')]
     for (const g of this.laurels) {
       if (g.hit || g.missed || P.z > g.z) continue
       if (Math.hypot(P.x - g.x, P.y - g.y) < reach) {
         const before = this.mult
-        g.hit = true; this.got++; this.chain++; this.feed(0.042 * (this.has('lyre') >= 2 ? 1.5 : 1)); this.please(1); this.stir(this.realm === 'kronos' ? 0.16 : 0.085)
+        g.hit = true; this.got++; this.count('laurel'); this.chain++; this.feed(0.042 * (this.has('lyre') >= 2 ? 1.5 : 1)); this.please(1); this.stir(this.realm === 'kronos' ? 0.16 : 0.085)
         this.earn(50); this.burst(g.x, g.y, g.z, 26); this.sound.laurel(this.chain); U.uWave.value = P.z
         if (this.mult > before) this.say(`\u00d7${this.mult}`, this.mult === 9); else this.emit()
       } else { g.missed = true; if (!this.has('lyre')) this.chain = Math.max(0, this.chain - 5); this.emit() }
@@ -709,7 +777,7 @@ export class Engine {
       if (h.kind === 'doors') { this.enter(h); break }
       if (h.kind !== 'urn' && h.kind !== 'beacon' && !h.hit && h.near < 1.5 && this.safe <= 0) {
         this.chain += 2; this.stir(0.12); this.please(1)
-        this.sound.hubris(); this.say(`Hubris +${this.earn(100)}`)
+        this.sound.hubris(); this.count('hubris'); this.say(`Hubris +${this.earn(100)}`)
       }
     }
   }
@@ -743,7 +811,7 @@ export class Engine {
   private parry(word: string) { this.stir(0.2); this.chain += 2; this.please(1); this.shake = 0.5; this.flash.set(0.16, 0.11, 0.04); this.sound.smash(true); this.say(`${word} +${this.earn(200)}`) }
   private strike(cause: string) {
     this.flame = Math.max(0, this.flame - Math.min(0.95, 0.3 + this.depth * 0.04) * (1 - this.has('skin') * 0.15) * (1 - this.forge.bronze * 0.06)); this.chain = 0; this.hurt = 1; this.safe = 1.1; this.shake = 1; this.vel.z *= 0.35
-    this.cause = this.flame <= 0 ? cause : ''
+    this.cause = this.flame <= 0 ? cause : ''; this.freeze = 0.07; this.onBuzz(60)
     this.sound.hit(); this.emit()
   }
   private enter(h: Hazard) {
@@ -763,7 +831,7 @@ export class Engine {
   /** Writes every hazard near the figure into its instanced mesh. */
   private place() {
     const M = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), e = new THREE.Euler(), col = new THREE.Color(), I = this.inst, quarter = Math.PI / 2
-    const names = ['archS', 'archG', 'aqueductS', 'aqueductG', 'doorsS', 'doorsG', 'columnS', 'columnG', 'colossus', 'wave', 'soul', 'bolt', 'veil', 'eye', 'harpy', 'wingR', 'wingL', 'urn', 'beaconS', 'beaconG', 'rock', 'shot', 'heart', 'gorgon', 'king', 'serpent', 'coil', 'crown', 'gaze', 'venom']
+    const names = ['archS', 'archG', 'aqueductS', 'aqueductG', 'doorsS', 'doorsG', 'columnS', 'columnG', 'colossus', 'wave', 'soul', 'bolt', 'veil', 'eye', 'harpy', 'wingR', 'wingL', 'urn', 'beaconS', 'beaconG', 'rock', 'shot', 'heart', 'gorgon', 'king', 'serpent', 'coil', 'crown', 'gaze', 'venom', 'jar', 'ghost', ...[...new Set(WORD)].map(c => 'letter' + c)]
     for (const n of names) I[n].count = 0
     const put = (n: string, x: number, y: number, z: number, rx: number, ry: number, rz: number, s = 1, sy = s) => { const m = I[n]; if (m.count >= m.instanceMatrix.count) return -1; m.setMatrixAt(m.count, M.compose(p.set(x, y, z), q.setFromEuler(e.set(rx, ry, rz)), sc.set(s, sy, s))); return m.count++ }
     const eyes = (h: Hazard, y: number, S = 17) => { for (const s of [-1, 1]) put('eye', h.x + (s * 0.033 + 0.037) * S, 1.735 * S + y, h.z + (0.1 - s * 0.013) * S, 0, 0, 0, S) }
@@ -781,6 +849,13 @@ export class Engine {
       m.setMatrixAt(m.count, M.compose(p.set(g.flat ? 0 : g.x, g.flat ? g.y : 9, at), q.identity(), sc.set(g.flat ? 24 : 3.4 * size, g.flat ? 3 * size : 18, long)))
       m.setColorAt(m.count++, g.flat ? col.setRGB(1.5 * glow, 0.35 * glow, 0.12 * glow) : col.setRGB(0.35 * glow, 1.5 * glow, 0.5 * glow))
     }
+    for (const o of this.prizes) {
+      if (o.done || this.pos.z - o.z > 260) continue
+      const y = o.y + Math.sin(this.time * 2 + o.z) * 0.2
+      if (o.jar) { put('jar', o.x, y, o.z, 0, this.time * 1.6, 0.16, 1.7); put('shot', o.x, y + 1.9, o.z, 0, 0, 0, 1) } else put('letter' + WORD[Math.min(WORD.length - 1, this.letters)], o.x, y, o.z, 0, Math.sin(this.time * 1.8) * 0.35, 0)
+    }
+    const g = this.shade()
+    if (g && this.pos.z - g[2] > 3.5) put('ghost', g[0], g[1] - 0.4, g[2] + 0.6, -1.12, 0, 0, 1)
     for (const s of this.shots) put('shot', s.p.x, s.p.y, s.p.z, 0, 0, 0, 1.1)
     for (const h of this.hazards) {
       const dist = this.pos.z - h.z

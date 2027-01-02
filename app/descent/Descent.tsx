@@ -5,6 +5,7 @@ import Link from 'next/link'
 import type { CloakId, Engine, Hud, Power } from './engine/engine'
 import { REALMS, type God } from './engine/realms'
 import { BOONS, BOSSES, COSTS, FORGE, FORMS, UNFORGED, type Forge, type ForgeId } from './engine/rise'
+import { advance, DAYS, FIRST, quests, RARITY, RELICS, TWELVE, WORD, WORD_PAY, type Labours, type Quest, type RelicId } from './engine/quest'
 import s from './descent.module.css'
 
 const STEPS = ['Blockout', 'Cloth', 'Geometry', 'Character', 'Materials', 'Light', 'Fog', 'Rain', 'Reflections']
@@ -17,6 +18,8 @@ const WARDROBE: { id: CloakId; name: string; colour: string; god?: God; how: str
   { id: 'dawn', name: 'Dawn', colour: '#d9a08e', god: 'hermes', how: 'Survive Hermes' },
   { id: 'ember', name: 'Ember', colour: '#8a1a20', god: 'kronos', how: 'Survive Kronos' },
   { id: 'olympian', name: 'Olympian', colour: '#c8973d', how: 'Survive all five' },
+  { id: 'lion', name: 'Lion', colour: '#a8743a', how: `Finish ${TWELVE} labours` },
+  { id: 'night', name: 'Night', colour: '#1b1d30', how: 'Find all nine relics' },
 ]
 
 const POWERS: { id: Power; name: string; key: string; what: string; icon: string }[] = [
@@ -28,16 +31,31 @@ const POWERS: { id: Power; name: string; key: string; what: string; icon: string
 
 interface Save { best: number; day: string; today: number; survived: God[]; cloak: CloakId; muted: boolean
   /** Laurels to spend at the forge, what has been bought, and the furthest form reached. */
-  bank: number; forge: Forge; form: number }
-const BLANK: Save = { best: 0, day: '', today: 0, survived: [], cloak: 'ivory', muted: false, bank: 0, forge: UNFORGED, form: 0 }
+  bank: number; forge: Forge; form: number
+  labours: Labours; relics: RelicId[]
+  /** Letters of ANTARA found on `letterDay`, days on which the gift was taken, and the last of them. */
+  letters: number; letterDay: string; gifts: number; giftDay: string }
+const BLANK: Save = { best: 0, day: '', today: 0, survived: [], cloak: 'ivory', muted: false, bank: 0, forge: UNFORGED, form: 0, labours: FIRST, relics: [], letters: 0, letterDay: '', gifts: 0, giftDay: '' }
 const KEY = 'antara-descent'
 const read = (): Save => { try { const v = JSON.parse(localStorage.getItem(KEY) ?? '{}'); return { ...BLANK, ...v, forge: { ...UNFORGED, ...v.forge } } } catch { return BLANK } }
+/** The furthest flight so far, kept apart because it is long. */
+const GHOST = 'antara-descent-ghost'
+const ghost = (): number[] => { try { const v = JSON.parse(localStorage.getItem(GHOST) ?? '[]'); return Array.isArray(v) && v.length % 3 === 0 && v.every(Number.isFinite) ? v : [] } catch { return [] } }
 const write = (v: Save) => { try { localStorage.setItem(KEY, JSON.stringify(v)) } catch { /* private browsing: play on without saving */ } }
-const owns = (v: Save, id: CloakId) => { const c = WARDROBE.find(w => w.id === id)!; return id === 'ivory' || (c.god ? v.survived.includes(c.god) : v.survived.length === 5) }
+const owns = (v: Save, id: CloakId) => { const c = WARDROBE.find(w => w.id === id)!; return id === 'ivory' || (id === 'lion' ? v.labours.done >= TWELVE : id === 'night' ? v.relics.length === RELICS.length : c.god ? v.survived.includes(c.god) : v.survived.length === 5) }
 /** The city changes at midnight in Melbourne. */
 const day = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date())
 const n = (v: number) => v.toLocaleString('en-AU')
 const list2 = (b: string[]) => new Intl.ListFormat('en', { type: 'conjunction' }).format([...new Set(b)].map(x => BOSSES.find(d => d.id === x)!.name))
+/** The one thing this flight came closest to, if it came close at all. */
+function nearly(h: Hud, best: number, left: Quest[], beat: number) {
+  if (beat > h.score && h.score > beat * 0.6) return `${n(beat - h.score)} points short of your friend`
+  if (best > h.score && h.score > best * 0.7) return `Only ${n(best - h.score)} points from your best`
+  if (h.boss && h.boss.hp <= 0.5) return `${h.boss.name} had ${Math.max(1, Math.round(h.boss.hp * 100))}% strength left`
+  const q = left.map(x => ({ ...x, k: x.had / x.need })).sort((a, b) => b.k - a.k)[0]
+  if (q && q.k >= 0.6) return `So close: ${q.text[0].toLowerCase()}${q.text.slice(1)} (${n(q.had)} of ${n(q.need)})`
+  return h.favour > 0.65 ? `${Math.round(h.favour * 100)}% of the way to another gift` : ''
+}
 const list = (g: God[]) => new Intl.ListFormat('en', { type: 'conjunction' }).format(g.map(x => REALMS[x].name))
 
 export default function Descent() {
@@ -50,7 +68,9 @@ export default function Descent() {
   const [stage, setStage] = useState(8)
   const [workshop, setWorkshop] = useState(false)
   const [save, setSave] = useState<Save>(BLANK)
-  const [result, setResult] = useState<{ record: boolean; won: CloakId[]; laurels: number } | null>(null)
+  const [result, setResult] = useState<{ record: boolean; won: CloakId[]; laurels: number; finished: Quest[]; close: string; word: boolean; beaten: boolean } | null>(null)
+  /** A friend's score to beat, from the link they sent. */
+  const [beat, setBeat] = useState(0)
   const [shared, setShared] = useState('')
   const saved = useRef<Save>(BLANK)
   const ready = load >= 1
@@ -59,10 +79,14 @@ export default function Descent() {
   /** Banks the run: best scores, and any cloak earned on the way. */
   const settle = useCallback((h: Hud) => {
     const was = saved.current, survived = [...new Set([...was.survived, ...h.visited])], d = day()
-    const laurels = h.laurels + 25 * h.slain.length
-    const now: Save = { ...was, survived, bank: was.bank + laurels, form: Math.max(was.form, h.form), best: Math.max(was.best, h.score), day: d, today: Math.max(was.day === d ? was.today : 0, h.score) }
+    const { labours, finished } = advance(was.labours, h.tally), found = was.letterDay === d ? was.letters : 0, word = h.letters === WORD.length && found < WORD.length
+    const laurels = h.laurels + 25 * h.slain.length + h.bonus + finished.reduce((a, q) => a + q.pay, 0) + (word ? WORD_PAY : 0)
+    const rival = Number(new URLSearchParams(window.location.search).get('beat')) || 0
+    const trail = engine.current?.trail ?? [], old = ghost()
+    if (trail.length > 30 && -trail[trail.length - 1] > -(old[old.length - 1] ?? 0)) { try { localStorage.setItem(GHOST, JSON.stringify(trail)) } catch { /* no room: keep the old ghost */ } }
+    const now: Save = { ...was, survived, labours, relics: [...new Set([...was.relics, ...h.found])], letters: h.letters, letterDay: d, bank: was.bank + laurels, form: Math.max(was.form, h.form), best: Math.max(was.best, h.score), day: d, today: Math.max(was.day === d ? was.today : 0, h.score) }
     keep(now); setShared('')
-    setResult({ laurels, record: h.score > was.best, won: WARDROBE.filter(w => owns(now, w.id) && !owns(was, w.id)).map(w => w.id) })
+    setResult({ finished, word, beaten: rival > 0 && h.score > rival, close: nearly(h, was.best, quests(labours).filter(q => was.labours.active.some(a => a.id === q.id)), rival), laurels, record: h.score > was.best, won: WARDROBE.filter(w => owns(now, w.id) && !owns(was, w.id)).map(w => w.id) })
   }, [keep])
 
   useEffect(() => {
@@ -82,9 +106,10 @@ export default function Descent() {
         e = new E(el, q.has('low') || (touch && !q.has('high')))
         engine.current = e
         let last = ''
+        e.onBuzz = p => { if (!saved.current.muted) navigator.vibrate?.(p) }
         e.onHud = h => { if (h.phase === 'lost' && last !== 'lost') settle(h); last = h.phase; setHud(h) }
         const mine = read(); saved.current = mine; setSave(mine)
-        e.seed = q.get('seed') ?? day(); e.sound.mute(mine.muted)
+        setBeat(Math.max(0, Math.round(Number(q.get('beat')) || 0))); e.seed = q.get('seed') ?? day(); e.sound.mute(mine.muted)
         await e.build(p => { if (live) setLoad(p) })
         if (mine.cloak !== 'ivory' && owns(mine, mine.cloak)) e.wear(mine.cloak)
         if (capture) { (window as unknown as { descent: Engine }).descent = e; return }
@@ -101,7 +126,11 @@ export default function Descent() {
     const e = engine.current
     if (!e) return
     e.seed = new URLSearchParams(window.location.search).get('seed') ?? day()
-    e.sound.start(); e.setStage(8, false); setStage(8); setWorkshop(false); setResult(null); e.forge = saved.current.forge; e.reset(); e.steer = { x: 0, y: 0 }
+    e.sound.start(); e.setStage(8, false); setStage(8); setWorkshop(false); setResult(null); 
+    const v = saved.current, rival = Number(new URLSearchParams(window.location.search).get('beat')) || 0
+    e.forge = v.forge; e.quests = quests(v.labours); e.relics = v.relics; e.letters = v.letterDay === day() ? v.letters : 0; e.ghost = ghost()
+    e.goal = rival > 0 ? { score: rival, text: 'You passed your friend' } : v.best > 0 ? { score: v.best, text: 'A new personal best' } : null
+    e.reset(); e.steer = { x: 0, y: 0 }
   }, [])
   const act = useCallback((id: Power = 'fire') => {
     const e = engine.current
@@ -115,12 +144,17 @@ export default function Descent() {
     if (cost === undefined || v.bank < cost) return
     keep({ ...v, bank: v.bank - cost, forge: { ...v.forge, [id]: had + 1 } }); engine.current?.sound.laurel(9)
   }, [keep])
+  const take = useCallback(() => {
+    const v = saved.current, d = day()
+    if (v.giftDay === d) return
+    keep({ ...v, bank: v.bank + DAYS[v.gifts % DAYS.length], gifts: v.gifts + 1, giftDay: d }); engine.current?.sound.gift()
+  }, [keep])
   const wear = useCallback((id: CloakId) => { engine.current?.wear(id); keep({ ...saved.current, cloak: id }) }, [keep])
   const mute = useCallback(() => { const m = !saved.current.muted; engine.current?.sound.mute(m); keep({ ...saved.current, muted: m }) }, [keep])
   const share = async () => {
     if (!hud) return
-    const text = `I carried the fire ${n(hud.metres)} m${hud.slain.length ? `, beat ${list2(hud.slain)}` : ''}${hud.visited.length ? ` through ${list(hud.visited)}` : ''} and scored ${n(hud.score)} in The Descent by ANTARA. Everyone flies the same city today.`
-    const url = `${window.location.origin}/descent`
+    const text = `I carried the fire ${n(hud.metres)} m${hud.slain.length ? `, beat ${list2(hud.slain)}` : ''}${hud.visited.length ? ` through ${list(hud.visited)}` : ''} and scored ${n(hud.score)} in The Descent by ANTARA. Can you beat me in the same city?`
+    const url = `${window.location.origin}/descent?seed=${encodeURIComponent(engine.current?.seed ?? day())}&beat=${hud.score}`
     try {
       if (navigator.share) { await navigator.share({ text, url }); return }
       await navigator.clipboard.writeText(`${text} ${url}`); setShared('Copied, ready to paste')
@@ -198,6 +232,34 @@ export default function Descent() {
       </div>
     </section>
   )
+  const today = save.letterDay === day() ? save.letters : 0, taken = save.giftDay === day(), step = (save.gifts - (taken ? 1 : 0)) % DAYS.length
+  const daily = (
+    <section className={s.daily} aria-label="Today">
+      <div>
+        <h3>Daily gift <span>day {step + 1} of 7</span></h3>
+        <i>{DAYS.map((_, k) => <em key={k} data-on={k < step || (k === step && taken)} />)}</i>
+        {taken ? <p>Tomorrow&rsquo;s gift is {DAYS[(step + 1) % DAYS.length]} laurels</p> : <button onClick={take}>Take {DAYS[step]} laurels</button>}
+      </div>
+      <div>
+        <h3>Letter hunt <span>{today} of 6 today</span></h3>
+        <b className={s.word} aria-label={`${today} of 6 letters found`}>{[...WORD].map((c, k) => <em key={k} data-on={k < today}>{c}</em>)}</b>
+        <p>{today === WORD.length ? 'New letters tomorrow' : `Find all six in the city for ${WORD_PAY} laurels`}</p>
+      </div>
+    </section>
+  )
+  const labours = (
+    <section className={s.labours} aria-label="Labours">
+      <h3>Your labours <span>{save.labours.done} done</span></h3>
+      {quests(save.labours).map(q => <p key={q.id}><b>{q.text}</b><span>{n(q.had)} of {n(q.need)}, pays {q.pay}</span><i><em style={{ transform: `scaleX(${q.had / q.need})` }} /></i></p>)}
+    </section>
+  )
+  const relics = (
+    <section className={s.relics} aria-label="Relics">
+      <h3>Relics <span>{save.relics.length} of {RELICS.length}</span></h3>
+      <p>Found in Pandora&rsquo;s jars. Every boss drops a jar.</p>
+      <ul>{RELICS.map(r => <li key={r.id} data-rarity={r.rarity} data-on={save.relics.includes(r.id)}><b>{save.relics.includes(r.id) ? r.name : 'Not found yet'}</b><span>{RARITY[r.rarity]}</span></li>)}</ul>
+    </section>
+  )
   const wardrobe = (
     <div className={s.wardrobe} role="group" aria-label="Cloak">
       {WARDROBE.map(w => {
@@ -228,9 +290,12 @@ export default function Descent() {
               <p className={s.lead}>You stole fire from the gods. Carry it as far as you can.</p>
               <button className={s.cta} onClick={() => { fly(); setPlaying(true) }}>Begin</button>
               <p className={s.hint}>Move the mouse, use the arrow keys, or drag a finger to steer.</p>
+              {beat > 0 && <p className={s.won}>A friend scored {n(beat)} here. Beat it.</p>}
               {save.best > 0 && <p className={s.hint}>Your best {n(save.best)}{save.day === day() && save.today < save.best ? `, today ${n(save.today)}` : ''}</p>}
+              {save.best > 0 && <>{daily}{labours}</>}
               {(save.bank > 0 || Object.values(save.forge).some(Boolean)) && forge}
-              {save.survived.length > 0 && wardrobe}
+              {save.best > 0 && relics}
+              {(save.survived.length > 0 || save.labours.done > 0) && wardrobe}
               <Link className={s.back} href="/">Back to The Edit</Link>
             </>
           ) : (
@@ -253,11 +318,18 @@ export default function Descent() {
               <span className={s.metres}>{n(hud.metres)} m</span>
               <button className={s.sound} onClick={mute}>{save.muted ? 'Sound off' : 'Sound on'}</button>
             </div>
+            <div className={s.under}>
+              <b className={s.word} aria-label={`${hud.letters} of 6 letters found`}>{[...WORD].map((c, k) => <em key={k} data-on={k < hud.letters}>{c}</em>)}</b>
+              {phase === 'flight' && (beat || save.best) > hud.score ? <span>{beat ? 'Friend' : 'Best'} {n(beat || save.best)}</span> : null}
+              {hud.lead !== null && phase === 'flight' && <span>Ghost {Math.abs(hud.lead)} m {hud.lead < 0 ? 'ahead' : 'behind'}</span>}
+            </div>
             <div className={s.flame} data-low={hud.flame < 0.28} role="meter" aria-label="Fire" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hud.flame * 100)}><i style={{ transform: `scaleX(${hud.flame})` }} /></div>
             <div className={s.favour} role="meter" aria-label="Favour: fills for a gift" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hud.favour * 100)}><i style={{ transform: `scaleX(${hud.favour})` }} /></div>
           </header>}
           {phase === 'flight' && hud.form > 0 && <p className={s.form}>{FORMS[hud.form]}</p>}
 
+          {phase === 'flight' && hud.notice.text && <p key={`n${hud.notice.id}`} className={s.notice} role="status">{hud.notice.text}</p>}
+          {phase === 'ledge' && <ul className={s.goals} aria-label="Your labours">{quests(save.labours).map(q => <li key={q.id}>{q.text}</li>)}</ul>}
           {phase === 'ledge' && (
             <button className={s.jump} onClick={() => act()}><b>Leap</b><span>Laurels and urns feed the fire.</span><span>Use your powers to fight back.</span></button>
           )}
@@ -314,17 +386,25 @@ export default function Descent() {
               <h2 className={s.title}>{n(hud.score)}</h2>
               <p className={s.lead}>{hud.cause}, {n(hud.metres)} m from the temple.</p>
               <p className={s.hint}>{result?.record ? 'A new personal best' : `Your best is ${n(save.best)}`}</p>
+              {result?.beaten && <p className={s.won}>You beat your friend&rsquo;s {n(beat)}</p>}
+              {result?.close && <p className={s.close}>{result.close}</p>}
               {hud.form > 0 && <p className={s.won}>You rose to {FORMS[hud.form]} and beat {list2(hud.slain)}</p>}
               {result && result.won.length > 0 && <p className={s.won}>{result.won.map(id => WARDROBE.find(w => w.id === id)!.name).join(' and ')} {result.won.length > 1 ? 'cloaks' : 'cloak'} earned</p>}
               <button className={s.cta} onClick={again} autoFocus>Fly again</button>
+              <button className={`${s.back} ${s.dare}`} onClick={share}>Challenge a friend to beat {n(hud.score)}</button>
+              {shared && <p className={s.hint} role="status">{shared}</p>}
               {result && <p className={s.hint}>{n(result.laurels)} laurels earned this run</p>}
+              {hud.found.length > 0 && <p className={s.won}>Relic found: {hud.found.map(id => RELICS.find(r => r.id === id)!.name).join(', ')}</p>}
+              {result && (result.finished.length > 0 || result.word) && <ul className={s.done}>{result.word && <li>All six letters, +{WORD_PAY} laurels</li>}{result.finished.map(q => <li key={q.id}>{q.text}, +{q.pay} laurels</li>)}</ul>}
+              {labours}
+              {daily}
               {forge}
               <div className={s.links}>
-                <button className={s.back} onClick={share}>Share your flight</button>
                 <Link className={s.back} href="/">Play The Edit for 30% off</Link>
                 <a className={s.back} href="https://antarainternational.com" target="_blank" rel="noopener noreferrer">Shop ANTARA</a>
               </div>
-              <p className={s.hint} role="status">{shared || 'Everyone flies the same city today. A new one opens at midnight, Melbourne time.'}</p>
+              <p className={s.hint}>{(beat > 0 ? 'You are flying the city your friend flew.' : 'Everyone flies the same city today. A new one opens at midnight, Melbourne time.')}</p>
+              {relics}
               {wardrobe}
             </div>
           )}
